@@ -1,0 +1,14 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "治愈睡眠：极暗护眼、无干扰的纯本地白噪音混音助眠与呼吸引导" },
+    { "name": "EntryAbility_desc", "value": "治愈睡眠主入口" },
+    { "name": "EntryAbility_label", "value": "治愈睡眠" },
+    { "name": "reason_publish_agent_reminder", "value": "用于在你设定的时间轻柔提醒该准备入睡了" },
+    { "name": "EntryBackupAbility_desc", "value": "治愈睡眠数据备份与恢复" },
+    { "name": "widget_display_name", "value": "一键入睡" },
+    { "name": "widget_2x2_name", "value": "一键入睡" },
+    { "name": "widget_2x2_desc", "value": "点一下立刻播放今晚的助眠配方" },
+    { "name": "widget_1x2_name", "value": "迷你入睡条" },
+    { "name": "widget_1x2_desc", "value": "桌面上的迷你一键入睡卡片（Pro）" }
+  ]
+}

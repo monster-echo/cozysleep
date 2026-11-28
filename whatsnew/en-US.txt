@@ -1,0 +1,7 @@
+Cozy Sleep 1.0.0 — first release
+· 42 built-in sleep sounds (nature, night, indoor, noise), all offline and seamlessly looped
+· Mix up to 6 tracks with per-track volume, and save your own blends
+· 15–120 minute timer or all night, with a smooth fade-out before it ends
+· 4-7-8 and box breathing with a soft halo, optional haptics and cues
+· Background playback with lock screen controls
+· Ultra-dark eye-friendly UI; no microphone access, no ads, no account

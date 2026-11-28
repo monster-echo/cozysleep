@@ -1,0 +1,46 @@
+{
+  "forms": [
+    {
+      "name": "cozy_sleep_2x2",
+      "displayName": "$string:widget_2x2_name",
+      "description": "$string:widget_2x2_desc",
+      "src": "./ets/widget/pages/SleepCard2x2.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "dark",
+      "isDynamic": true,
+      "isDefault": true,
+      "updateEnabled": true,
+      "updateDuration": 0,
+      "scheduledUpdateTime": "21:05",
+      "defaultDimension": "2*2",
+      "supportDimensions": [
+        "2*2"
+      ]
+    },
+    {
+      "name": "cozy_sleep_1x2",
+      "displayName": "$string:widget_1x2_name",
+      "description": "$string:widget_1x2_desc",
+      "src": "./ets/widget/pages/SleepCard1x2.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "dark",
+      "isDynamic": true,
+      "isDefault": false,
+      "updateEnabled": true,
+      "updateDuration": 0,
+      "scheduledUpdateTime": "21:05",
+      "defaultDimension": "1*2",
+      "supportDimensions": [
+        "1*2"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>治愈睡眠 Cozy Sleep · 可交互原型 v1.0</title>
+<style>
+:root{
+  /* 极暗 OLED 护眼色板：禁止纯白 #FFFFFF 大面积出现 */
+  --bg:#080A0F;--card:#121622;--card2:#181E2E;--ink:#CFC8BE;--sub:#8E95A8;--line:#202638;
+  --accent:#6C7BD9;--accent-strong:#5B6AC7;--soft:rgba(108,123,217,.22);--gold:#9A6A12;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:"HarmonyOS Sans SC","PingFang SC",-apple-system,sans-serif;background:#040508;color:var(--ink);display:flex;gap:36px;justify-content:center;align-items:flex-start;padding:28px 16px;min-height:100vh;flex-wrap:wrap}
+.num{font-variant-numeric:tabular-nums;font-weight:700;letter-spacing:-.02em}
+.panel{width:270px;color:#b8b2a8;font-size:13px;line-height:1.7}
+.panel h1{font-size:20px;color:#DFD8CE;margin-bottom:4px}
+.panel h3{color:#DFD8CE;margin:16px 0 6px;font-size:14px}
+.panel button{display:block;width:100%;text-align:left;background:#121622;color:#CFC8BE;border:1px solid #22283B;border-radius:10px;padding:9px 12px;margin:4px 0;cursor:pointer;font-size:13px}
+.panel button:hover{background:#1B2133}
+.panel .tag{display:inline-block;background:var(--gold);color:#E8E2D8;border-radius:6px;padding:0 6px;font-size:12px;margin-left:4px}
+/* phone */
+.phone{width:390px;height:844px;background:var(--bg);border-radius:48px;border:10px solid #151822;position:relative;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.75);flex-shrink:0}
+.status{height:44px;position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:14px;font-weight:600;z-index:30;color:var(--sub)}
+.screen{position:absolute;inset:0;padding-top:44px;display:none;flex-direction:column;overflow:hidden}
+.screen.on{display:flex}
+.scroll{flex:1;overflow-y:auto;padding:0 16px 104px}
+.scroll::-webkit-scrollbar{display:none}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding:8px 16px 12px}
+.topbar h2{font-size:22px;font-weight:700;color:var(--ink)}
+.icon-btn{width:44px;height:44px;border-radius:50%;border:none;background:none;color:var(--ink);font-size:20px;cursor:pointer}
+/* Recipe pills */
+.pills{display:flex;gap:8px;overflow-x:auto;padding:0 16px 14px;flex-shrink:0}
+.pills::-webkit-scrollbar{display:none}
+.pill{flex-shrink:0;padding:9px 15px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--ink);font-size:13px;cursor:pointer;min-height:40px}
+.pill.on{background:var(--soft);border-color:var(--accent);color:#DFDAEE}
+/* Sleep Dial */
+.dial-wrap{display:flex;flex-direction:column;align-items:center;padding:24px 0 18px}
+.dial{width:236px;height:236px;border-radius:50%;background:radial-gradient(circle,rgba(108,123,217,.16) 0%,rgba(18,22,34,.9) 68%);border:2px solid rgba(108,123,217,.45);display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;position:relative;box-shadow:0 0 42px rgba(91,106,199,.18);transition:box-shadow .4s}
+.dial.play{animation:glow 6s ease-in-out infinite}
+@keyframes glow{50%{box-shadow:0 0 64px rgba(108,123,217,.36)}}
+@media (prefers-reduced-motion:reduce){.dial.play{animation:none}}
+.dial .ico{font-size:30px;margin-bottom:6px;color:#CFC8BE}
+.dial .time{font-size:48px;color:#DDD6CC;line-height:1.1}
+.dial .hint{font-size:13px;color:var(--sub);margin-top:6px}
+.t-chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:6px 12px 18px}
+.t-chip{padding:9px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--sub);font-size:13px;cursor:pointer;min-height:40px}
+.t-chip.on{background:var(--accent-strong);color:#E8E4F4;border-color:var(--accent-strong)}
+/* Active mix bar */
+.mix-bar{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;margin-top:6px}
+.mix-bar b{font-size:15px;display:block;margin-bottom:2px}
+.mix-bar small{font-size:13px;color:var(--sub)}
+/* Sound grid */
+.s-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+.s-tile{position:relative;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 8px;text-align:center;cursor:pointer;min-height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.s-tile.on{background:var(--soft);border-color:var(--accent)}
+.s-tile span{font-size:26px}
+.s-tile b{font-size:13px;font-weight:600;color:var(--ink)}
+.pro{position:absolute;top:7px;right:7px;background:var(--gold);color:#EDE7DD;font-size:11px;font-weight:700;padding:1px 5px;border-radius:5px}
+/* Breathe */
+.b-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:90px}
+.halo{width:210px;height:210px;border-radius:50%;background:radial-gradient(circle,rgba(108,123,217,.36) 0%,rgba(108,123,217,.08) 65%,transparent 75%);border:1px solid rgba(108,123,217,.45);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:transform 4s ease-in-out}
+.halo.in{transform:scale(1.22)}
+.halo.out{transform:scale(.88)}
+.halo b{font-size:26px;color:#DDD6CC}
+.halo small{font-size:14px;color:var(--sub);margin-top:6px}
+/* Tabbar */
+.tabbar{position:absolute;bottom:0;left:0;right:0;height:80px;background:#0C0F17;border-top:1px solid var(--line);display:flex;padding-bottom:18px;z-index:20}
+.tabbar button{flex:1;border:none;background:none;color:var(--sub);font-size:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+.tabbar button span{font-size:20px;opacity:.65}
+.tabbar button.on{color:#B8C2F2;font-weight:700}
+.tabbar button.on span{opacity:1}
+/* Sheet & Settings */
+.mask{position:absolute;inset:0;background:rgba(0,0,0,.65);z-index:40;display:none}
+.mask.on{display:block}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#10141F;border-top:1px solid var(--line);border-radius:26px 26px 0 0;z-index:50;transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);max-height:76%;display:flex;flex-direction:column}
+.sheet.on{transform:none}
+.grab{width:40px;height:5px;border-radius:3px;background:#2C344A;margin:8px auto 4px}
+.sheet h4{text-align:center;font-size:17px;padding:6px 0 12px;color:var(--ink)}
+.sheet .body{overflow-y:auto;padding:0 16px 32px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+.mix-row{display:flex;align-items:center;gap:10px;min-height:48px;border-bottom:1px solid var(--line)}
+.mix-row:last-child{border-bottom:none}
+.mix-row b{width:82px;font-size:14px}
+.mix-row input[type=range]{flex:1;accent-color:var(--accent);height:32px}
+.mix-row span{width:34px;text-align:right;font-size:13px;color:var(--sub)}
+.row-s{display:flex;justify-content:space-between;align-items:center;min-height:50px;padding:0 14px;border-bottom:1px solid var(--line);font-size:15px;cursor:pointer}
+.row-s:last-child{border-bottom:none}
+.btn{display:block;width:100%;height:48px;border:none;border-radius:16px;background:var(--accent-strong);color:#ECEAF5;font-size:16px;font-weight:700;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);margin-top:8px}
+.btn.gold{background:linear-gradient(135deg,#9A6A12,#7D550E)}
+.sec{font-size:13px;color:var(--sub);margin:10px 4px 8px}
+.toast{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);background:#1F263B;color:#DDD6CC;border:1px solid #323C59;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;transition:.25s;z-index:90;pointer-events:none;white-space:nowrap}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+
+<div class="panel">
+  <h1>治愈睡眠 · 原型 v1.0</h1>
+  <div>极暗 OLED 护眼设计：无大面积纯白，主字暖灰 #CFC8BE，睡前 3 秒点开即睡。</div>
+  <h3>页面</h3>
+  <button onclick="go('sleep')">P1 暗夜首页（3 秒入睡）</button>
+  <button onclick="go('sounds')">P2 声音混音库</button>
+  <button onclick="go('sleep');sheet('mix')">P3 混音微调抽屉</button>
+  <button onclick="go('breathe')">P4 呼吸助眠（4-7-8）</button>
+  <button onclick="go('me')">P5 设置与备份</button>
+  <button onclick="go('pro')">P6 Pro 购买页（¥18）</button>
+  <h3>状态</h3>
+  <button onclick="togglePro()">切换：免费版 / Pro <span class="tag" id="pro-tag">免费</span></button>
+</div>
+
+<div class="phone" id="phone">
+  <div class="status"><span>23:15</span><span>✈ 飞行模式 · 100%</span></div>
+
+  <!-- P1 SLEEP -->
+  <section class="screen on" id="s-sleep">
+    <div class="topbar"><h2>晚安 · 治愈睡眠</h2><button class="icon-btn" onclick="go('me')" aria-label="设置">⚙</button></div>
+    <div class="pills" id="recipes">
+      <button class="pill on" onclick="pickRecipe('雷雨夜','🌧 小雨 + ⛈ 远雷 + 🔥 壁炉',this)">🌧 雷雨夜</button>
+      <button class="pill" onclick="pickRecipe('海边露营','🌊 海浪 + 💨 微风',this)">🌊 海边露营</button>
+      <button class="pill" onclick="pickRecipe('粉红深睡','〰 粉红噪音 + 🌀 电风扇',this)">〰 粉红深睡</button>
+      <button class="pill" onclick="pickRecipe('深夜列车','🚃 铁轨声 + 🌧 细雨',this)">🚃 深夜列车</button>
+    </div>
+    <div class="scroll">
+      <div class="dial-wrap">
+        <div class="dial" id="dial" onclick="togglePlay()">
+          <div class="ico" id="d-ico">▶</div>
+          <div class="time num" id="d-time">30:00</div>
+          <div class="hint" id="d-hint">轻点开始 · 最后60秒渐弱</div>
+        </div>
+      </div>
+      <div class="t-chips">
+        <button class="t-chip" onclick="setMin(15,this)">15分</button>
+        <button class="t-chip on" onclick="setMin(30,this)">30分</button>
+        <button class="t-chip" onclick="setMin(45,this)">45分</button>
+        <button class="t-chip" onclick="setMin(60,this)">60分</button>
+        <button class="t-chip" onclick="setMin(0,this)">整夜</button>
+      </div>
+      <div class="mix-bar" onclick="sheet('mix')">
+        <div><b id="cur-rec">雷雨夜 · 3 轨混音</b><small id="cur-tracks">🌧 小雨 + ⛈ 远雷 + 🔥 壁炉</small></div>
+        <span style="color:var(--sub);font-size:18px">🎚</span>
+      </div>
+      <div style="text-align:center;font-size:12px;color:var(--sub);margin-top:16px">不申请麦克风 · 飞行模式可用 · 零广告</div>
+    </div>
+  </section>
+
+  <!-- P2 SOUNDS -->
+  <section class="screen" id="s-sounds">
+    <div class="topbar"><h2>声音库</h2><button class="pill" style="min-height:36px;padding:6px 12px" onclick="sheet('mix')">已选 3 轨 🎚</button></div>
+    <div class="pills">
+      <button class="pill on">全部</button><button class="pill">自然</button><button class="pill">夜晚</button><button class="pill">室内</button><button class="pill">纯噪音</button>
+    </div>
+    <div class="scroll">
+      <div class="s-grid" id="sound-grid"></div>
+    </div>
+  </section>
+
+  <!-- P4 BREATHE -->
+  <section class="screen" id="s-breathe">
+    <div class="topbar"><h2>呼吸助眠</h2><span style="font-size:13px;color:var(--sub)">4-7-8 助眠节律</span></div>
+    <div class="b-wrap">
+      <div class="halo" id="halo" onclick="toggleBreathe()">
+        <b id="b-phase">轻点开始</b>
+        <small id="b-sec">吸气4秒 · 屏息7秒 · 呼气8秒</small>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:34px">
+        <button class="pill on" onclick="toast('闭眼微震动节律：开启')">📳 闭眼轻震动</button>
+        <button class="pill" onclick="toast('保留背景白噪音：开启')">🌧 保留背景雨声</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- P5 ME -->
+  <section class="screen" id="s-me">
+    <div class="topbar"><button class="icon-btn" onclick="go('sleep')">‹</button><h2>设置</h2><span style="width:44px"></span></div>
+    <div class="scroll">
+      <div class="card" style="background:linear-gradient(135deg,#1A2038,#282F54);border-color:#353F6B;cursor:pointer" onclick="go('pro')">
+        <b style="font-size:17px" id="me-pro-t">解锁治愈睡眠 Pro ✦</b>
+        <div style="font-size:13px;color:var(--sub);margin:4px 0 12px">40+ 高品质无缝助眠音 · 6 轨自由混音</div>
+        <span style="display:inline-block;background:var(--gold);color:#EDE7DD;padding:6px 14px;border-radius:10px;font-size:13px;font-weight:700">¥18 一次买断</span>
+      </div>
+      <div class="sec">助眠偏好</div>
+      <div class="card" style="padding:0">
+        <div class="row-s"><span>结束平滑渐弱时长</span><span style="color:var(--sub)">60 秒 ›</span></div>
+        <div class="row-s"><span>耳机断开自动暂停</span><span style="color:#B8C2F2">开启</span></div>
+        <div class="row-s"><span>就寝轻提醒（离线）</span><span style="color:var(--sub)">23:00 ›</span></div>
+      </div>
+      <div class="sec">数据与隐私</div>
+      <div class="card" style="padding:0">
+        <div class="row-s" onclick="toast('已导出 治愈睡眠_配方备份.json')"><span>备份我的睡眠配方</span><span>›</span></div>
+        <div class="row-s" onclick="toast('已从本地文件恢复配方')"><span>从备份恢复</span><span>›</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- P6 PRO -->
+  <section class="screen" id="s-pro">
+    <div class="topbar"><button class="icon-btn" onclick="go('sleep')">✕</button><h2>治愈睡眠 Pro</h2><span style="width:44px"></span></div>
+    <div class="scroll">
+      <div class="card" style="text-align:center;padding:22px 16px;background:linear-gradient(135deg,#1D2442,#2B335E);border-color:#3C477A">
+        <div style="font-size:32px">🌙</div>
+        <b style="font-size:20px">一次买断 · 安稳整夜</b>
+        <div style="font-size:13px;color:var(--sub);margin-top:4px">¥18 永久解锁 · 无订阅 · 无广告</div>
+      </div>
+      <div class="card"><b>🎧 40+ 无缝循环助眠音</b><div style="font-size:13px;color:var(--sub);margin-top:4px">涵盖自然雨声、双耳节拍、细腻室内环境音</div></div>
+      <div class="card"><b>🎚 最多 6 轨自由混音 + 无限配方</b><div style="font-size:13px;color:var(--sub);margin-top:4px">调配并永久保存你的专属入睡声音组合</div></div>
+      <div class="card"><b>▦ 桌面一键入睡高级卡片</b><div style="font-size:13px;color:var(--sub);margin-top:4px">睡前不用打开 App，点一下桌面卡片直接入睡</div></div>
+      <button class="btn gold" onclick="buyPro()">¥18 立即解锁</button>
+      <button class="btn ghost" onclick="toast('已恢复购买')">恢复购买</button>
+    </div>
+  </section>
+
+  <div class="tabbar" id="tabbar">
+    <button class="on" data-t="sleep" onclick="go('sleep')"><span>🌙</span>入睡</button>
+    <button data-t="sounds" onclick="go('sounds')"><span>🎧</span>声音库</button>
+    <button data-t="breathe" onclick="go('breathe')"><span>🌬</span>呼吸</button>
+  </div>
+
+  <div class="mask" id="mask" onclick="closeSheets()"></div>
+  <div class="sheet" id="sh-mix"><div class="grab"></div><h4>调节当前混音</h4>
+    <div class="body">
+      <div class="card">
+        <div class="mix-row"><b>🌧 小雨</b><input type="range" value="75" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>75%</span></div>
+        <div class="mix-row"><b>⛈ 远雷</b><input type="range" value="35" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>35%</span></div>
+        <div class="mix-row"><b>🔥 壁炉</b><input type="range" value="50" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>50%</span></div>
+      </div>
+      <button class="btn" onclick="toast('已保存为我的睡眠配方');closeSheets()">保存为我的配方</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const SOUNDS=[["🌧","小雨",1,0],["⛈","远雷",1,0],["🔥","壁炉",1,0],["🌊","海浪",0,0],["🌀","电风扇",0,0],["〰","粉红噪音",0,0],["🦗","夏夜蝉鸣",0,1],["🚃","深夜列车",0,1],["🌌","双耳节拍",0,1],["📖","翻书声",0,0],["💨","林间微风",0,0],["🕰","老挂钟",0,1]];
+let isPro=false,playing=false,sec=30*60,tid=null,bOn=false,btid=null;
+
+function go(s){
+  document.querySelectorAll('.screen').forEach(x=>x.classList.remove('on'));
+  $('s-'+s).classList.add('on');
+  const tab=['sleep','sounds','breathe'].includes(s);
+  $('tabbar').style.display=tab?'flex':'none';
+  document.querySelectorAll('.tabbar button').forEach(b=>b.classList.toggle('on',b.dataset.t===s));
+  closeSheets();
+  if(s==='sounds')renderSounds();
+}
+function sheet(n){closeSheets();$('mask').classList.add('on');$('sh-'+n).classList.add('on')}
+function closeSheets(){$('mask').classList.remove('on');document.querySelectorAll('.sheet').forEach(x=>x.classList.remove('on'))}
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),1800)}
+
+function fmt(s){if(s<=0)return'∞';return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function togglePlay(){
+  playing=!playing;
+  $('dial').classList.toggle('play',playing);
+  $('d-ico').textContent=playing?'⏸':'▶';
+  $('d-hint').textContent=playing?'正在无缝循环 · 最后60秒自动渐弱':'轻点开始 · 最后60秒渐弱';
+  clearInterval(tid);
+  if(playing&&sec>0)tid=setInterval(()=>{if(sec>0){sec--;$('d-time').textContent=fmt(sec)}},1000);
+}
+function setMin(m,el){sec=m*60;$('d-time').textContent=m?fmt(sec):'整夜';[...el.parentNode.children].forEach(x=>x.classList.remove('on'));el.classList.add('on')}
+function pickRecipe(name,tracks,el){$('cur-rec').textContent=name+' · 混音';$('cur-tracks').textContent=tracks;[...el.parentNode.children].forEach(x=>x.classList.remove('on'));el.classList.add('on');toast('已平滑切换：'+name)}
+function renderSounds(){
+  $('sound-grid').innerHTML=SOUNDS.map(([ic,n,on,p],i)=>`<div class="s-tile ${on?'on':''}" onclick="toggleSound(${i})">${p&&!isPro?'<span class="pro">PRO</span>':''}<span>${ic}</span><b>${n}</b></div>`).join('');
+}
+function toggleSound(i){if(SOUNDS[i][3]&&!isPro){toast('试听 15 秒 · 解锁 Pro 可加入混音');return}SOUNDS[i][2]=SOUNDS[i][2]?0:1;renderSounds()}
+function toggleBreathe(){
+  bOn=!bOn;clearInterval(btid);
+  if(!bOn){$('halo').className='halo';$('b-phase').textContent='轻点开始';$('b-sec').textContent='吸气4秒 · 屏息7秒 · 呼气8秒';return}
+  let step=0;const seq=[['慢慢吸气','in','4 秒'],['轻柔屏息','in','7 秒'],['缓缓呼气','out','8 秒']];
+  const run=()=>{const[t,c,s]=seq[step%3];$('halo').className='halo '+c;$('b-phase').textContent=t;$('b-sec').textContent=s;step++};
+  run();btid=setInterval(run,4000);
+}
+function togglePro(){isPro=!isPro;$('pro-tag').textContent=isPro?'Pro':'免费';$('me-pro-t').textContent=isPro?'已解锁 Pro ✦':'解锁治愈睡眠 Pro ✦';renderSounds();toast(isPro?'已切换为 Pro':'已切换为免费')}
+function buyPro(){isPro=true;$('pro-tag').textContent='Pro';toast('购买成功 🌙 祝好梦');setTimeout(()=>go('sleep'),700)}
+renderSounds();
+(function(){const h=location.hash.slice(1);if(!h)return;if(h==='mix')sheet('mix');else go(h)})();
+</script>
+</body>
+</html>

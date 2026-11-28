@@ -1,0 +1,9 @@
+{
+  "name": "core-audio",
+  "version": "1.0.0",
+  "description": "多轨无缝循环混音引擎：PCM 软件混音、定时渐弱、AVSession 播控、后台长时播放",
+  "main": "Index.ets",
+  "author": "zhongbei",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}

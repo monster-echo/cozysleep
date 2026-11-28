@@ -1,0 +1,15 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Cozy Sleep Entry Module",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "core-shell": "file:../core-shell",
+    "core-iap": "file:../core-iap",
+    "core-storage": "file:../core-storage",
+    "core-widget": "file:../core-widget",
+    "core-audio": "file:../core-audio"
+  }
+}
