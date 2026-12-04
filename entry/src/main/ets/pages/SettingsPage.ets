@@ -3,6 +3,8 @@ import { commentManager } from '@kit.AppGalleryKit';
 import { ModalOverlay, AppTopBar, PageShell, ProBadge, SectionTitle, SettingsGroup, SettingsRow,
   ToastQueue } from 'core-shell';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { IapCatalog, IapService } from 'core-iap';
+import { DEBUG } from 'BuildProfile';
 import { AppConstants } from '../common/Constants';
 import { BackupPreview, LegalDocParams } from '../common/Types';
 import { MixEngine } from 'core-audio';
@@ -18,7 +20,10 @@ import { SleepStore } from '../services/SleepStore';
 struct SettingsPage {
   @Local store: SleepStore = SleepStore.getInstance();
   @Local version: string = '';
+  @Local section: string = '';
   @Local versionTaps: number = 0;
+  /** 商店同步到的 Pro 价格；拿不到就留空，UI 不展示售价 */
+  @Local proPriceText: string = '';
   @Local showDiag: boolean = false;
   @Local showContact: boolean = false;
   @Local fadeOpen: boolean = false;
@@ -32,6 +37,25 @@ struct SettingsPage {
     } catch (_e) {
       this.version = '1.0';
     }
+    this.loadProPrice();
+  }
+
+  private loadProPrice(): void {
+    if (this.store.isPro || !IapService.isSupported()) {
+      return;
+    }
+    const context = this.hostContext();
+    if (!context) {
+      return;
+    }
+    IapService.queryProducts(context, [SleepStore.PRODUCT]).then((catalog: IapCatalog) => {
+      const price = catalog.fromStore && catalog.items.length > 0 ? catalog.items[0].priceText : '';
+      if (price) {
+        this.proPriceText = price;
+      }
+    }).catch((e: Error) => {
+      hilog.warn(0x0001, 'CozySettings', 'queryProducts failed: %{public}s', e.message);
+    });
   }
 
   onBackPress(): boolean {
@@ -105,6 +129,9 @@ struct SettingsPage {
   }
 
   private onVersionTap(): void {
+    if (!DEBUG) {
+      return;
+    }
     this.versionTaps += 1;
     if (this.versionTaps >= 7) {
       this.versionTaps = 0;
@@ -142,6 +169,120 @@ struct SettingsPage {
     ToastQueue.show(overwrite ? '已按备份覆盖' : '已合并备份里的配方');
   }
 
+  @Builder
+  proCard() {
+    Row({ space: 14 }) {
+      Image($r('app.media.ic_brand_sleep')).width(46).height(46).borderRadius(12)
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(this.store.isPro ? '已解锁 Pro' : '解锁治愈睡眠 Pro')
+            .fontSize(17).fontWeight(FontWeight.Bold)
+            .fontColor(this.store.isPro ? $r('app.color.ink_primary') : $r('app.color.pro_gold_text'))
+          if (this.store.isPro) { ProBadge() }
+        }
+        Text(this.store.isPro ? '全部助眠音 · 6 轨混音 · 全部呼吸模式已开启' : '40+ 无缝助眠音 · 6 轨自由混音 · 一次买断')
+          .fontSize(13).fontColor($r('app.color.ink_secondary')).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (!this.store.isPro && this.proPriceText.length > 0) {
+        Text(this.proPriceText).fontSize(13).fontWeight(FontWeight.Bold).fontColor($r('app.color.on_accent'))
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(999).backgroundColor($r('app.color.pro_gold'))
+      }
+    }
+    .width('100%').padding(16).borderRadius(20).backgroundColor($r('app.color.bg_card'))
+    .accessibilityText(this.store.isPro ? '已解锁 Pro' : '查看 Pro 权益并购买')
+    .onClick(() => this.openPro())
+  }
+
+  @Builder
+  hub() {
+    Column({ space: 0 }) {
+      this.proCard()
+      SettingsGroup({ inset: 0 }) {
+        SettingsRow({ title: '外观', subtitle: '主题、字体与动效', showArrow: true, isLast: false, onRowClick: (): void => { this.section = 'appearance'; } })
+        SettingsRow({ title: '数据', subtitle: '备份、恢复与睡眠记录', showArrow: true, isLast: false, onRowClick: (): void => { this.section = 'data'; } })
+        SettingsRow({ title: '关于', subtitle: '协议、联系与版本', showArrow: true, isLast: true, onRowClick: (): void => { this.section = 'about'; } })
+      }
+      Blank().height(24)
+    }.width('100%')
+  }
+
+  @Builder
+  sectionHeader(title: string) {
+    Row({ space: 6 }) {
+      SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(20).fontColor([$r('app.color.ink_primary')])
+      Text(title).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
+    }
+    .width('100%').height(44).onClick((): void => { this.section = ''; }).accessibilityText('返回设置')
+  }
+
+  @Builder
+  sectionView() {
+    Column({ space: 0 }) {
+      if (this.section === 'appearance') {
+        this.sectionHeader('外观')
+        SectionTitle({ text: '助眠偏好', inset: 0 })
+        SettingsGroup({ inset: 0 }) {
+          SettingsRow({ title: '结束时平滑渐弱', valueText: `${this.store.settings.fadeSeconds} 秒`, showArrow: true, onRowClick: () => { this.fadeOpen = !this.fadeOpen; } })
+          if (this.fadeOpen) {
+            Row({ space: 8 }) {
+              ForEach(AppConstants.FADE_SECONDS_OPTIONS, (seconds: number) => {
+                Text(`${seconds} 秒`)
+                  .fontSize(13)
+                  .fontWeight(this.store.settings.fadeSeconds === seconds ? FontWeight.Bold : FontWeight.Regular)
+                  .fontColor(this.store.settings.fadeSeconds === seconds ? $r('app.color.on_accent') : $r('app.color.ink_secondary'))
+                  .height(34)
+                  .padding({ left: 14, right: 14 })
+                  .borderRadius(17)
+                  .backgroundColor(this.store.settings.fadeSeconds === seconds ? $r('app.color.accent_strong') : $r('app.color.bg_primary'))
+                  .onClick(() => {
+                    this.store.setFadeSeconds(seconds);
+                    this.fadeOpen = false;
+                  })
+              }, (seconds: number) => `${seconds}`)
+            }
+            .width('100%')
+            .padding({ top: 4, bottom: 12 })
+          }
+          SettingsRow({ title: '耳机断开自动暂停', showToggle: true, toggleOn: this.store.settings.pauseOnHeadsetDisconnect, onToggle: (on: boolean) => this.store.setPauseOnHeadsetDisconnect(on) })
+          SettingsRow({ title: '就寝轻提醒', showToggle: true, toggleOn: this.store.reminder.enabled, onToggle: (on: boolean) => this.applyReminder(on, this.store.reminder.hour, this.store.reminder.minute) })
+          SettingsRow({ title: '提醒时间', valueText: `${this.pad(this.store.reminder.hour)}:${this.pad(this.store.reminder.minute)}`, showArrow: true, rowEnabled: this.store.reminder.enabled, onRowClick: () => this.pickTime() })
+        }
+        SectionTitle({ text: '呼吸与动效', inset: 0 })
+        SettingsGroup({ inset: 0 }) {
+          SettingsRow({ title: '床头微光时钟', showArrow: true, isPro: !this.store.isPro, onRowClick: () => this.openBedsideClock() })
+          SettingsRow({ title: '呼吸提示音', showToggle: true, toggleOn: this.store.settings.breatheTone, onToggle: (on: boolean) => this.store.setBreatheTone(on) })
+          SettingsRow({ title: '闭眼轻震动', showToggle: true, toggleOn: this.store.settings.breatheHaptics, onToggle: (on: boolean) => this.store.setBreatheHaptics(on) })
+          SettingsRow({ title: '减弱循环光效', showToggle: true, toggleOn: this.store.settings.reduceMotion, isLast: true, onToggle: (on: boolean) => this.store.setReduceMotion(on) })
+        }
+      } else if (this.section === 'data') {
+        this.sectionHeader('数据')
+        SectionTitle({ text: '数据', inset: 0 })
+        SettingsGroup({ inset: 0 }) {
+          SettingsRow({ title: '备份我的配方', showArrow: true, onRowClick: () => { this.exportBackup().catch(() => ToastQueue.show('导出失败')); } })
+          SettingsRow({ title: '从备份恢复', showArrow: true, isLast: true, onRowClick: () => { this.pickRestore().catch(() => ToastQueue.show('读取失败')); } })
+        }
+        SectionTitle({ text: '睡眠记录（仅存本机）', inset: 0 })
+        Row({ space: 0 }) {
+          this.stat(`${this.store.stats.nights}`, '累计陪伴')
+          this.stat(`${this.store.stats.streak}`, '连续夜晚')
+          this.stat(`${this.store.stats.avgMinutes}`, '平均分钟')
+          this.stat(`${this.store.stats.thisWeek}`, '本周')
+        }.width('100%').padding({ top: 18, bottom: 18 }).backgroundColor($r('app.color.bg_card')).borderRadius(20).border({ width: 1, color: $r('app.color.line') })
+      } else {
+        this.sectionHeader('关于')
+        SettingsGroup({ inset: 0 }) {
+          SettingsRow({ title: '给个好评', showArrow: true, onRowClick: () => { this.rate().catch(() => {}); } })
+          SettingsRow({ title: '联系我们', subtitle: AppConstants.SUPPORT_EMAIL, showArrow: true, onRowClick: () => { this.showContact = true; } })
+          SettingsRow({ title: '隐私政策', showArrow: true, onRowClick: () => this.openLegal('privacy') })
+          SettingsRow({ title: '用户服务协议', showArrow: true, onRowClick: () => this.openLegal('agreement') })
+          SettingsRow({ title: '版本', valueText: this.version, isLast: true, onRowClick: () => this.onVersionTap() })
+        }
+        Blank().height(24)
+      }
+    }.width('100%')
+  }
+
   build() {
     Column() {
       AppTopBar({
@@ -152,235 +293,11 @@ struct SettingsPage {
       PageShell({ maxWidth: 760 }) {
         Scroll() {
           Column({ space: 0 }) {
-            // —— Pro 状态卡 ——
-            Row({ space: 14 }) {
-              Image($r('app.media.ic_brand_sleep'))
-                .width(46)
-                .height(46)
-                .borderRadius(12)
-              Column({ space: 3 }) {
-                Row({ space: 6 }) {
-                  Text(this.store.isPro ? '已解锁 Pro · 感谢支持' : '解锁治愈睡眠 Pro')
-                    .fontSize(17)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.store.isPro ? $r('app.color.ink_primary') : $r('app.color.pro_gold_text'))
-                  if (this.store.isPro) {
-                    ProBadge()
-                  }
-                }
-                Text(this.store.isPro ? '全部助眠音 · 6 轨混音 · 全部呼吸模式已开启'
-                  : '40+ 无缝助眠音 · 6 轨自由混音 · 一次买断')
-                  .fontSize(13)
-                  .fontColor($r('app.color.ink_secondary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-              if (!this.store.isPro) {
-                Text(AppConstants.PRO_PRICE_TEXT)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.on_accent'))
-                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                  .borderRadius(999)
-                  .backgroundColor($r('app.color.pro_gold'))
-              }
+            if (this.section === '') {
+              this.hub()
+            } else {
+              this.sectionView()
             }
-            .width('100%')
-            .padding(16)
-            .borderRadius(20)
-            .backgroundColor($r('app.color.bg_card'))
-            .accessibilityText(this.store.isPro ? '已解锁 Pro' : '查看 Pro 权益并购买')
-            .onClick(() => this.openPro())
-
-            // —— 助眠偏好 ——
-            SectionTitle({ text: '助眠偏好', inset: 0 })
-            SettingsGroup({ inset: 0 }) {
-              SettingsRow({
-                title: '结束时平滑渐弱',
-                subtitle: '结束前缓缓归零，不会突然停',
-                valueText: `${this.store.settings.fadeSeconds} 秒`,
-                showArrow: true,
-                onRowClick: () => {
-                  this.fadeOpen = !this.fadeOpen;
-                }
-              })
-              if (this.fadeOpen) {
-                Row({ space: 8 }) {
-                  ForEach(AppConstants.FADE_SECONDS_OPTIONS, (seconds: number) => {
-                    Text(`${seconds} 秒`)
-                      .fontSize(13)
-                      .fontWeight(this.store.settings.fadeSeconds === seconds ? FontWeight.Bold : FontWeight.Regular)
-                      .fontColor(this.store.settings.fadeSeconds === seconds
-                        ? $r('app.color.accent_on') : $r('app.color.ink_secondary'))
-                      .height(34)
-                      .padding({ left: 14, right: 14 })
-                      .borderRadius(17)
-                      .backgroundColor(this.store.settings.fadeSeconds === seconds
-                        ? $r('app.color.accent_strong') : $r('app.color.bg_primary'))
-                      .accessibilityText(`渐弱 ${seconds} 秒`)
-                      .accessibilitySelected(this.store.settings.fadeSeconds === seconds)
-                      .onClick(() => {
-                        this.store.setFadeSeconds(seconds);
-                        this.fadeOpen = false;
-                      })
-                  }, (seconds: number) => `${seconds}`)
-                }
-                .width('100%')
-                .padding({ top: 4, bottom: 12 })
-              }
-              SettingsRow({
-                title: '耳机断开自动暂停',
-                subtitle: '耳机滑落不会外放',
-                showToggle: true,
-                toggleOn: this.store.settings.pauseOnHeadsetDisconnect,
-                onToggle: (on: boolean) => this.store.setPauseOnHeadsetDisconnect(on)
-              })
-              SettingsRow({
-                title: '就寝轻提醒',
-                subtitle: this.store.reminder.enabled
-                  ? `每晚 ${this.pad(this.store.reminder.hour)}:${this.pad(this.store.reminder.minute)} 通知你放下手机`
-                  : '离线可用，不打断',
-                showToggle: true,
-                toggleOn: this.store.reminder.enabled,
-                onToggle: (on: boolean) => this.applyReminder(on, this.store.reminder.hour, this.store.reminder.minute)
-              })
-              SettingsRow({
-                title: '提醒时间',
-                valueText: `${this.pad(this.store.reminder.hour)}:${this.pad(this.store.reminder.minute)}`,
-                showArrow: true,
-                rowEnabled: this.store.reminder.enabled,
-                onRowClick: () => this.pickTime()
-              })
-            }
-
-            SectionTitle({ text: '呼吸与动效', inset: 0 })
-            SettingsGroup({ inset: 0 }) {
-              SettingsRow({
-                title: '床头微光时钟',
-                subtitle: '床头整夜常亮的暖色大字',
-                showArrow: true,
-                isPro: !this.store.isPro,
-                onRowClick: () => this.openBedsideClock()
-              })
-              SettingsRow({
-                title: '呼吸提示音',
-                subtitle: '每次吸气、呼气一声轻响',
-                showToggle: true,
-                toggleOn: this.store.settings.breatheTone,
-                onToggle: (on: boolean) => this.store.setBreatheTone(on)
-              })
-              SettingsRow({
-                title: '闭眼轻震动',
-                subtitle: '跟着节奏微震，不用看屏',
-                showToggle: true,
-                toggleOn: this.store.settings.breatheHaptics,
-                onToggle: (on: boolean) => this.store.setBreatheHaptics(on)
-              })
-              SettingsRow({
-                title: '减弱循环光效',
-                subtitle: '关闭缓慢呼吸光晕',
-                showToggle: true,
-                toggleOn: this.store.settings.reduceMotion,
-                onToggle: (on: boolean) => this.store.setReduceMotion(on)
-              })
-            }
-
-            // —— 数据 ——
-            SectionTitle({ text: '数据', inset: 0 })
-            SettingsGroup({ inset: 0 }) {
-              SettingsRow({
-                title: '备份我的配方',
-                subtitle: '导出一个本地文件',
-                showArrow: true,
-                onRowClick: () => {
-                  this.exportBackup().catch(() => ToastQueue.show('导出失败'));
-                }
-              })
-              SettingsRow({
-                title: '从备份恢复',
-                subtitle: '选择备份文件，合并或覆盖',
-                showArrow: true,
-                onRowClick: () => {
-                  this.pickRestore().catch(() => ToastQueue.show('读取失败'));
-                }
-              })
-              Row() {
-                Column({ space: 4 }) {
-                  Text('桌面「一键入睡」卡片')
-                    .fontSize(16)
-                    .fontColor($r('app.color.ink_primary'))
-                  Text('长按桌面上的「治愈睡眠」图标 → 服务卡片，选「一键入睡」添加到桌面；睡前点一下直接播放当前配方。')
-                    .fontSize(12)
-                    .lineHeight(17)
-                    .fontColor($r('app.color.ink_secondary'))
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-              }
-              .width('100%')
-              .constraintSize({ minHeight: 52 })
-              .padding({ top: 8, bottom: 8 })
-            }
-
-            // —— 睡眠记录 ——
-            SectionTitle({ text: '睡眠记录（仅存本机）', inset: 0 })
-            Row({ space: 0 }) {
-              this.stat(`${this.store.stats.nights}`, '累计陪伴')
-              this.stat(`${this.store.stats.streak}`, '连续夜晚')
-              this.stat(`${this.store.stats.avgMinutes}`, '平均分钟')
-              this.stat(`${this.store.stats.thisWeek}`, '本周')
-            }
-            .width('100%')
-            .padding({ top: 18, bottom: 18 })
-            .backgroundColor($r('app.color.bg_card'))
-            .borderRadius(20)
-            .border({ width: 1, color: $r('app.color.line') })
-
-            // —— 关于 ——
-            SectionTitle({ text: '关于', inset: 0 })
-            SettingsGroup({ inset: 0 }) {
-              SettingsRow({
-                title: '给个好评',
-                subtitle: '睡得好，就告诉我们一声',
-                showArrow: true,
-                onRowClick: () => {
-                  this.rate().catch(() => {
-                  });
-                }
-              })
-              SettingsRow({
-                title: '联系我们',
-                subtitle: AppConstants.SUPPORT_EMAIL,
-                showArrow: true,
-                onRowClick: () => {
-                  this.showContact = true;
-                }
-              })
-              SettingsRow({
-                title: '隐私政策',
-                showArrow: true,
-                onRowClick: () => this.openLegal('privacy')
-              })
-              SettingsRow({
-                title: '用户服务协议',
-                showArrow: true,
-                onRowClick: () => this.openLegal('agreement')
-              })
-              SettingsRow({
-                title: '版本',
-                valueText: this.version,
-                isLast: true,
-                onRowClick: () => this.onVersionTap()
-              })
-            }
-            Text('不申请麦克风 · 无广告 · 无账号')
-              .fontSize(12)
-              .fontColor($r('app.color.ink_secondary'))
-              .margin({ top: 18, bottom: 32 })
-            Blank()
-              .height(16)
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)

@@ -1,8 +1,6 @@
-import { common } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
-import { PrivacyConsentDialog, PrivacyConsentText, ToastHost } from 'core-shell';
+import { ToastHost } from 'core-shell';
 import { Motion, Space, Type } from '../common/Theme';
-import { LegalDocParams } from '../common/Types';
 import { CozySideRail } from '../components/CozyTabBar';
 import { MixSheet } from '../components/MixSheet';
 import { ProSheet } from '../components/ProSheet';
@@ -12,29 +10,16 @@ import { BreatheView } from '../views/BreatheView';
 import { SleepHomeView } from '../views/SleepHomeView';
 import { SoundLibraryView } from '../views/SoundLibraryView';
 
-/** 首启隐私弹窗文案：说清楚「不录音、不上传、纯本地」。 */
-const CONSENT: PrivacyConsentText = {
-  appName: '治愈睡眠',
-  tagline: '极暗护眼 · 无干扰 · 纯本地白噪音混音',
-  points: [
-    '不申请麦克风、定位、通讯录等敏感权限，不录音、不做睡眠监测、不上传任何数据。',
-    '声音全部内置在安装包里；配方、偏好与入睡记录只保存在本机，卸载即清。没有账号，也没有服务器。',
-    '网络只在你购买或恢复 Pro 时由华为应用内支付使用，其余功能开着飞行模式照常可用。'
-  ]
-};
-
 /**
  * 应用外壳：手机 / 折叠屏用原生 Tabs（可横滑）；平板横屏与 2in1 换成左侧导航栏。
- * 混音微调与 Pro 预览是两个半模态；首启隐私同意弹窗盖在最上层。
+ * 混音微调与 Pro 预览是两个半模态；隐私声明由平台隐私托管在启动前展示。
  */
 @Entry
 @ComponentV2
 struct Index {
   @Local store: SleepStore = SleepStore.getInstance();
-  @Local consentVisible: boolean = false;
 
   aboutToAppear(): void {
-    this.consentVisible = !this.store.privacyAccepted;
     this.applyIntent(LaunchIntent.take());
     // 2in1：空格播放 / 暂停，根节点拿到按键（个别设备上申请焦点会抛错，不影响其它功能）
     try {
@@ -51,7 +36,7 @@ struct Index {
   }
 
   private applyIntent(code: string): void {
-    if (code === LaunchIntent.SLEEP_NOW && this.store.privacyAccepted) {
+    if (code === LaunchIntent.SLEEP_NOW) {
       this.store.quickSleep().catch(() => {
       });
     } else if (code === LaunchIntent.BEDTIME) {
@@ -67,15 +52,6 @@ struct Index {
   @Builder
   proSheet() {
     ProSheet()
-  }
-
-  @Builder
-  brandLogo() {
-    Image($r('app.media.ic_brand_sleep'))
-      .width(40)
-      .height(40)
-      .borderRadius(12)
-      .accessibilityLevel('no')
   }
 
   /** Tab 栏只放图标和两个字：睡前不需要多读。 */
@@ -100,8 +76,8 @@ struct Index {
   private sheetOptions(fitContent: boolean, dragBar: boolean, onClose: () => void): SheetOptions {
     const wide = this.store.breakpoint !== 'sm';
     const options: SheetOptions = {
-      height: fitContent && wide ? SheetSize.FIT_CONTENT : SheetSize.MEDIUM,
-      dragBar: dragBar,
+      detents: [fitContent && wide ? SheetSize.FIT_CONTENT : SheetSize.MEDIUM, SheetSize.LARGE],
+      dragBar: true,
       showClose: false,
       preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
       width: wide ? 560 : undefined,
@@ -167,25 +143,6 @@ struct Index {
       .backgroundColor($r('app.color.bg_primary'))
 
       ToastHost()
-
-      PrivacyConsentDialog({
-        show: this.consentVisible,
-        text: CONSENT,
-        logo: this.brandLogo,
-        onAccept: () => {
-          this.store.acceptPrivacy();
-          this.consentVisible = false;
-        },
-        onDecline: () => {
-          const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-          context.terminateSelf().catch(() => {
-          });
-        },
-        onOpenDoc: (docType: string) => {
-          const params: LegalDocParams = { docType: docType };
-          this.getUIContext().getRouter().pushUrl({ url: 'pages/LegalDocPage', params: params });
-        }
-      })
     }
     .width('100%')
     .height('100%')

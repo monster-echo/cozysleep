@@ -2,7 +2,6 @@ import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { IapCatalog, IapProductDisplay, IapService, ProStoreView } from 'core-iap';
 import { AppTopBar, PageShell, ToastQueue } from 'core-shell';
-import { AppConstants } from '../common/Constants';
 import { SleepStore } from '../services/SleepStore';
 
 /** P6 Pro 购买页（统一模板）：顶部品牌区 → 标题 → 权益 → 免费 / Pro 对比 → 立即解锁 → 恢复购买。 */
@@ -69,6 +68,12 @@ struct ProStorePage {
     this.statusMsg = message;
   }
 
+  /** 只有市场返回的价格才进文案；没同步到就不写价格 */
+  private heroLine(): string {
+    const price = this.priceKnown && this.product ? this.product.priceText : '';
+    return price ? `${price} 永久解锁` : '永久解锁';
+  }
+
   @Builder
   hero() {
     Column({ space: 8 }) {
@@ -80,14 +85,14 @@ struct ProStorePage {
         .fontSize(20)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.ink_primary'))
-      Text(`${AppConstants.PRO_PRICE_TEXT} 永久解锁 · 无订阅 · 无广告`)
+      Text(this.heroLine())
         .fontSize(13)
         .fontColor($r('app.color.ink_secondary'))
     }
     .width('100%')
     .padding({ top: 20, bottom: 22 })
     .borderRadius(22)
-    .linearGradient({ angle: 135, colors: [['#1D2442', 0], ['#2B335E', 1]] })
+    .linearGradient({ angle: 135, colors: [['#1D2442', 0], ['#222950', 1]] })
     .border({ width: 1, color: '#3C477A' })
   }
 
@@ -101,7 +106,7 @@ struct ProStorePage {
         Scroll() {
           ProStoreView({
             title: this.store.isPro ? 'Pro 已永久激活' : '解锁治愈睡眠 Pro',
-            subtitle: '一次买断 · 永久使用 · 无订阅',
+            subtitle: '一次买断 · 永久使用',
             benefits: [
               { icon: $r('app.media.ic_benefit_sound'), title: '40+ 无缝循环助眠音与双耳节拍',
                 desc: '自然雨声、夜晚虫鸣、细腻室内环境音，持续更新' },
@@ -112,7 +117,6 @@ struct ProStorePage {
               { icon: $r('app.media.ic_benefit_card'), title: '迷你入睡条桌面卡片',
                 desc: '睡前点一下桌面，直接播放今晚配方' }
             ],
-            comparison: this.comparison(),
             product: this.product,
             priceKnown: this.priceKnown,
             isPro: this.store.isPro,
@@ -145,14 +149,5 @@ struct ProStorePage {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  private comparison(): string[] {
-    return [
-      '基础助眠音：免费 12 种 / Pro 40+ 种',
-      '同时混音：免费最多 3 轨 / Pro 最多 6 轨',
-      '自定义配方：免费 2 个 / Pro 不限',
-      '呼吸引导：免费 4-7-8 助眠 / Pro 另含箱式放松',
-      '床头微光时钟、迷你入睡条卡片：Pro 专属',
-      '定时平滑渐弱、熄屏后台播放、锁屏控制、备份恢复：免费完整可用'
-    ];
-  }
+
 }

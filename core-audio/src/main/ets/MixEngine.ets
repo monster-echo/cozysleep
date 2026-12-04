@@ -65,7 +65,7 @@ export class EngineTrackState {
  * - wantPlaying：用户想听（点击播放 / 锁屏播放键）
  * - rendering：渲染器在跑（有数据请求）；提示音单独播放时也会为 true
  * - transport：起播淡入 / 暂停淡出的 0..1 斜坡，真正停渲染器发生在它回到 0 之后
- * - 定时：timerEndAt 是墙上时钟，后台定时器被限流也不会走慢；最后 fadeMs 按对数曲线归零
+ * - 定时：timerEndAt 是墙上时钟，后台定时器被限流也不会走慢；最后 fadeMs 按等响度指数曲线衰减，-60dB 归零
  */
 @ObservedV2
 export class MixEngine {
@@ -547,7 +547,7 @@ export class MixEngine {
     } else if (this.transport > goal) {
       this.transport = Math.max(goal, this.transport - step);
     }
-    // 2) 定时渐弱：最后 fadeMs 按对数曲线归零
+    // 2) 定时渐弱：最后 fadeMs 按等响度指数曲线衰减（10^(-3(1-left))，-60dB 归零）
     let level = this.transport;
     if (this.timerActive && this.wantPlaying) {
       const remaining = this.timerEndAt - now;
@@ -556,7 +556,7 @@ export class MixEngine {
         this.scheduleTimerFinished();
       } else if (remaining < this.timerFadeMs) {
         const left = remaining / this.timerFadeMs;
-        level = Math.min(level, left * left * Math.sqrt(left));
+        level = Math.min(level, Math.pow(10, -3 * (1 - left)));
         this.setFading(true);
       } else {
         this.setFading(false);

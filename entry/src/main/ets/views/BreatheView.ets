@@ -331,7 +331,7 @@ export struct BreatheView {
           this.togglePill('📳', '闭眼轻震动', this.store.settings.breatheHaptics, () => {
             this.store.setBreatheHaptics(!this.store.settings.breatheHaptics);
           })
-          this.togglePill('🌧️', '保留背景助眠音', this.keepAmbient, () => {
+          this.togglePill('☔', '保留背景助眠音', this.keepAmbient, () => {
             this.keepAmbient = !this.keepAmbient;
           })
         }

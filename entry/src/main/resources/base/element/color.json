@@ -21,7 +21,7 @@
     { "name": "danger", "value": "#F26B6F" },
     { "name": "success", "value": "#7BD3A0" },
     { "name": "scrim", "value": "#99000000" },
-    { "name": "on_accent", "value": "#ECEAF5" },
+    { "name": "on_accent", "value": "#FFFFFF" },
     { "name": "bar_glass", "value": "#F50C0F17" },
     { "name": "bar_tab", "value": "#0C0F17" },
     { "name": "accent_ring_dim", "value": "#296C7BD9" },

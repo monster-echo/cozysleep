@@ -6,8 +6,8 @@ import { RecipeStrip } from '../components/RecipeStrip';
 import { SleepDial } from '../components/SleepDial';
 import { SleepStore } from '../services/SleepStore';
 
-/** 定时档位：4 个常用时长 + 整夜（0）。滑动圆点，圆盘即时反馈。 */
-const TIMER_STOPS: number[] = [15, 30, 60, 90, 0];
+/** 定时档位：6 个常用时长 + 整夜（0）。滑动圆点，圆盘即时反馈。 */
+const TIMER_STOPS: number[] = [15, 30, 45, 60, 90, 120, 0];
 
 /**
  * P1 暗夜首页：顶栏 → 精选配方 → 大圆盘 → 定时滑杆 → 当前混音。

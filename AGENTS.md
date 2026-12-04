@@ -32,7 +32,10 @@ hdc -t <target> shell "hilog -x" | grep CozyAudio                       # 必须
 - **模拟器是共享的**：这台机器上常有多个会话同时跑，各自占着一台模拟器（`5555/5557/5559…`），别去抢前台。空闲 AVD 用 `Emulator -start "<name>" -noWindow`；不够就 `Emulator -create "<name> -deviceType phone -osVersion "HarmonyOS 7.0.0(26.0.0)" -storage 4 -memory 3` 临时建一台，用完 `Emulator -delete "<name>"`（`-screenProfile` 不认 "Mate 90 Pro" 这种名字，不传即可）。
 - 临时 AVD 冷启动首次要 1–2 分钟，端口不定；`~/.Huawei/Emulator/deployed/<name>/Log/qemu.log` 里 `listen bridge socket port` 就是它拿到的 hdc 端口。锁屏时 `aa start` 会报 10106102，先 `hdc shell "power-shell wakeup"` + `uitest uiInput swipe 660 1900 660 500 300` 解锁。
 - **自己新建的模拟器也可能被别的会话装上应用**（它们的脚本同样会自动挑手机目标）。驱动某台模拟器之前先 `hdc -t <target> shell "bm dump -a" | grep -E "zhongbei|moment|prism"`，看到别人的包就说明在共用：只做只读操作（截图、看日志），别点桌面、别长按图标。已经有别人的包时也不要删这台 AVD，交给用户处理。
-- 走查工具 `scripts/emu.py`（`EMU=<target> python3 scripts/emu.py shot|dump|tap|click|log|start|stop`）：`dump` 直接给出每个文字控件的物理 px bounds，`tap "<文字>"` 按文字点击，省掉肉眼估坐标。
+- 走查工具 `scripts/emu.py`（`EMU=<target> python3 scripts/emu.py shot|dump|tap|click|log|start|stop`）：`dump` 直接给出每个文字控件的物理 px bounds，`tap "<文字>"` 按文字点击，省掉肉眼估坐标。**`tap` 是子串匹配**：`tap "允许"` 会点到标题「允许“治愈睡眠”向你发送通知？」上，系统弹窗的按钮一律 `click x y`（坐标取 `dumpLayout` 里 Button 的 bounds 中心）。
+- 刚装完包第一次 `aa start` 会被系统「是否将应用自动添加至桌面」打断，进程直接退出；点「不添加」后要再 `aa start` 一次。首页齿轮在标题行右侧的 `IconBtn` 里，没有文字，坐标会随布局变，从 `dumpLayout` 找对齐标题行的那个 Button。
+- **被中断的 `hdc install` 会卡死设备侧 hdc 的文件通道**：之后 `shell` 还通，但 `install` / `file send`（哪怕 5 字节）永远不返回。`killall hdcd` 没权限、`hdc smode` 在模拟器不可用，只能 `Emulator -stop` 后重新 `-start`（冷启动，之前装的包会丢）。别用 `hdc kill -r`，那会断掉别的会话的连接。`Emulator -start` 会一直挂住终端（它本身就是模拟器进程），要放后台跑；`ps` 里看到的 `-bootmode restart_coldbootc` 就是它。
+- 就寝提醒端到端（2in1 模拟器已验证）：设置 → 就寝轻提醒 → 系统通知授权「允许」→ 点时间用滚轮改到下一分钟 → 退到后台 → 到点 1 秒内 `hilog -x | grep -E 'CozyReminder|REMINDER_AGENT'` 能看到通知服务的 `SaveNtf …cozysleep_REMINDER_AGENT_1001`。横幅只停几秒，截图多半截不到，以日志为准。
 - 桌面卡片验收（2in1 上已验证可行）：重装触发「是否添加到桌面」→ 添加 → 长按桌面图标 →「卡片」→ 系统卡片面板能看到 2×2 与 1×2 两种卡片的真实渲染；点预览加到桌面后再点卡片，App 会带 `menuCode=sleepNow` 启动并直接播放。
 - 设置页「版本」连点 7 次弹出引擎诊断（渲染模式、欠载计数、后台任务与会话状态）。
 
@@ -51,6 +54,7 @@ hdc -t <target> shell "hilog -x" | grep CozyAudio                       # 必须
 - 手机导航是原生 `Tabs`（可横滑）；宽屏 `barHeight 0` 换成 `CozySideRail`。两边都靠 `store.tab` 双向同步。
 - 卡片默认不描边，只有选中态加 1px accent；emoji 只出现在声音与配方上，不进导航、按钮、设置行。
 - 改完 UI 用临时模拟器截图，覆盖 `store-screenshots/phone/`（该目录不入库）。
+- 对比度用 `/app-release-audit-skill` 审（2026-12-01：69 对全过）。配色对要按**实际叠加**算：`accent_soft` 是半透明，落在页面 / 卡片 / 底栏上是三个不同的底色。`accent_on`（`#DFDAEE`）只配 `accent_soft`，放到 `accent_strong` 实底上只有 3.76:1——实底上的文字一律用 `on_accent`（纯白，对应 `docs/features.md` 的「白字按钮底」）。`ink_secondary` 落在带色的渐变卡片上会掉到 4.0 左右，Pro 页顶部渐变的亮端因此压到 `#222950`。脚本里 `disabled` 的阈值不能是 0（要求 ≥ 1），纯装饰的描边 / 分隔线归到这个角色只报告不计失败，别为此去调阈值。
 
 ## ArkTS / ArkUI 坑（这次踩过的）
 
@@ -78,7 +82,7 @@ hdc -t <target> shell "hilog -x" | grep CozyAudio                       # 必须
 
 流程与清单见 `docs/RELEASE.md`。仓库内能做的已收尾（告警、2in1 降级、签名步骤、手机截图），剩下都要账号或真机：
 
-- AGC（账号内）：建应用 → 非消耗型商品 `cozysleep_pro_lifetime`（`¥18` 现在只是没同步到价格时的占位文案）→ 隐私政策公网 URL（`zhongbei.tech` 下，正文以 `docs/legal/` 为准）→ 备案号 → 商店素材上传。
+- AGC（账号内）：建应用 → 非消耗型商品 `cozysleep_pro_lifetime`（`¥18` 现在只是没同步到价格时的占位文案）→ 隐私政策/用户协议公网 URL（`https://auth.zhongbei.tech/legal/cozysleep/{privacy,terms}`，正文以 `docs/legal/` 为准）→ 备案号 → 商店素材上传。
 - 真机验收（模拟器没有 IAP / 马达 / OLED）：清单见 `docs/RELEASE.md` §5——飞行模式熄屏 2 小时、定时渐弱后 1 秒内注销后台任务、耳机拔出自动暂停、沙箱购买 + 恢复购买、就寝提醒、床头时钟亮度体感。
 - 商店截图：手机一套 5 张已产出（`store-screenshots/phone/`，1320×2232，模拟器，不入库）；平板 / 2in1 与 Pro 购买页要真机出图（模拟器上 Pro 页按钮是「当前设备不支持内购」）。
 - 包体 43 MiB（音频 42 MB），在 AGC 看是否需要做按需下载。

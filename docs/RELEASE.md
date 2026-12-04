@@ -70,8 +70,8 @@ hdc -t <target> shell "aa start -a EntryAbility -b tech.zhongbei.cozysleep"
 - [ ] 应用创建：包名 `tech.zhongbei.cozysleep`；类目按实际选项选「生活服务 / 工具」，**不要选医疗健康类**（与 §6 口径一致）。
 - [ ] IAP：商品 ID `cozysleep_pro_lifetime`，非消耗型，价格 ¥18，提交商品审核。
       价格没同步前 App 显示的是占位文案 `¥18`（`Constants.ets:9`），同步后 Pro 页会自动换成商店价格。
-- [ ] 隐私政策 URL：`zhongbei.tech` 下的静态页（路径待定），正文以 `docs/legal/` 为准；
-      App 内《隐私政策》随包渲染，不跳浏览器。
+- [x] 隐私政策 <https://auth.zhongbei.tech/legal/cozysleep/privacy>，用户协议 <https://auth.zhongbei.tech/legal/cozysleep/terms>（2026-12-01 自托管，正文以 `docs/legal/` 为准）；
+      App 内两份文本随包渲染，不跳浏览器。AGC 版本页仍为「隐私托管」，需人工改成自定义链接。
 - [ ] 备案：工信部 App 备案号、主体信息，填到 AGC 对应字段。
 - [ ] 隐私声明 / 权限说明：无麦克风、无账号、无广告；数据仅存本机；支付走华为 IAP。
 - [ ] 内容分级、年龄分级。

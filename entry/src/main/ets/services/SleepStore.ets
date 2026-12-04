@@ -161,7 +161,9 @@ export class SleepStore {
     this.context = context;
     this.prefs.openSync(context);
     this.engine.attach(context);
-    this.privacyAccepted = this.prefs.getBool(KEY_PRIVACY, false);
+    // 隐私声明由平台隐私托管在应用启动前完成，应用内不再二次拦截。
+    this.privacyAccepted = true;
+    this.prefs.put(KEY_PRIVACY, true);
     this.isPro = ProLicense.isPro(this.prefs);
     this.timerMinutes = this.normalizeTimer(this.prefs.getNumber(KEY_TIMER, AppConstants.DEFAULT_TIMER_MINUTES));
     this.settings = SleepStore.parseSettings(this.prefs.getString(KEY_SETTINGS, ''));
@@ -201,13 +203,6 @@ export class SleepStore {
     });
     hilog.info(0x0001, TAG, 'store ready: tracks=%{public}d pro=%{public}s timer=%{public}d',
       this.mix.length, `${this.isPro}`, this.timerMinutes);
-  }
-
-  acceptPrivacy(): void {
-    this.privacyAccepted = true;
-    this.prefs.put(KEY_PRIVACY, true);
-    this.prefs.flush().catch(() => {
-    });
   }
 
   setBreakpoint(widthVp: number): void {
