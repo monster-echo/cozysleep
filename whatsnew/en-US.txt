@@ -1,5 +1,6 @@
-Cozy Sleep 1.0.2
+Cozy Sleep 1.1.0
 
-· Launcher icon now matches the store listing
-· Removed the duplicate first-launch privacy dialog
-· Fixed Pro purchase and restore
+· 90-Min Sleep Cycle Calculator & Wind-Down Checklist: optimal bedtime/wake times (+15m buffer), caffeine cutoff (-8h), and 1-tap bedtime reminder
+· Sleep Log: 0–100 Sleep Score, 05:00 sleep-day check-in, 7/30d trends, plus CSV & Markdown export
+· Custom Breathing Builder: 6 modes with custom inhale/hold/exhale cadence & 1–20m durations
+· Power-Nap wake-up, desktop icon shortcuts, 2x4 widget, WAV import, CSLP1 share codes & WebDAV sync

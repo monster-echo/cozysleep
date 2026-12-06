@@ -94,10 +94,10 @@ export struct SleepDial {
       .radialGradient({
         center: ['50%', '50%'],
         radius: 111,
-        colors: [['#1F6C7BD9', 0], ['#E6121622', 0.72]]
+        colors: [[$r('app.color.dial_glow_inner'), 0], [$r('app.color.dial_glow_outer'), 0.72]]
       })
       .border({ width: 1, color: $r('app.color.accent_ring') })
-      .shadow({ radius: 28, color: '#1F5B6AC7' })
+      .shadow({ radius: 28, color: $r('app.color.dial_shadow') })
       .scale({ x: this.scaleNow(), y: this.scaleNow() })
       .animation({
         duration: this.playing && !this.reduceMotion ? Motion.breathe : 0,

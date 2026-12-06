@@ -1,5 +1,7 @@
-/** 声音分类：自然 / 夜晚 / 室内 / 纯噪音。 */
-export type SoundCategory = 'nature' | 'night' | 'indoor' | 'noise';
+import { AutoSleepSession, SleepDiaryEntry, SleepStatsSummary } from '../model/SleepDiaryLogic';
+
+/** 声音分类：自然 / 夜晚 / 室内 / 纯噪音 / 本机导入。 */
+export type SoundCategory = 'nature' | 'night' | 'indoor' | 'noise' | 'custom';
 
 /** 声音库里的一个声音。 */
 export interface SoundDef {
@@ -9,12 +11,21 @@ export interface SoundDef {
   category: SoundCategory;
   /** 免费版可用；false = Pro */
   free: boolean;
-  /** rawfile 下的相对路径 */
+  /** rawfile 下的相对路径或沙箱内绝对路径 */
   file: string;
   /** 预增益 0..1：素材之间响度口味的微调 */
   preGain: number;
   /** 一句话描述 */
   hint: string;
+}
+
+/** 用户本机导入的循环 WAV 元数据（保存在应用沙箱 custom_sounds 下）。 */
+export interface CustomSoundMeta {
+  id: string;
+  name: string;
+  filePath: string;
+  durationSec: number;
+  createdAt: number;
 }
 
 /** 混音里的一轨。 */
@@ -24,7 +35,7 @@ export interface MixTrack {
   volume: number;
 }
 
-/** 一套助眠配方：几轨声音 + 默认定时。 */
+/** 一套助眠配方：几轨声音 + 可选默认定时。 */
 export interface SleepRecipe {
   id: string;
   name: string;
@@ -32,6 +43,7 @@ export interface SleepRecipe {
   tracks: MixTrack[];
   isBuiltIn: boolean;
   createdAt: number;
+  defaultTimerMinutes?: number;
 }
 
 export interface SleepSettings {
@@ -44,13 +56,14 @@ export interface SleepSettings {
   breatheTone: boolean;
   /** 减弱循环光效（系统「减弱动态效果」应用内读不到，这里给用户自己关） */
   reduceMotion: boolean;
+  /** 智能声景递减：定时后半程将瞬态细节音轨柔和衰减 50% */
+  smartStageFade: boolean;
+  /** 午间小憩结束时播放渐升轻柔唤醒提示音 */
+  napWakeUp: boolean;
 }
 
-/** 一次入睡陪伴：从点下播放到定时结束 / 手动暂停。 */
-export interface SleepRecord {
-  startedAt: number;
-  endedAt: number;
-}
+/** 一次陪伴会话记录（自动睡眠陪伴 / 小憩 / 呼吸练习）。 */
+export type SleepRecord = AutoSleepSession;
 
 export interface BedtimeReminder {
   enabled: boolean;
@@ -58,23 +71,14 @@ export interface BedtimeReminder {
   minute: number;
 }
 
-export interface SleepStats {
-  /** 累计陪伴的夜晚数（按日期去重） */
-  nights: number;
-  /** 连续陪伴的夜晚数 */
-  streak: number;
-  /** 平均每次陪伴的分钟数 */
-  avgMinutes: number;
-  /** 本周陪伴的夜晚数 */
-  thisWeek: number;
-}
+export type SleepStats = SleepStatsSummary;
 
 /** 法务页参数：privacy / agreement。 */
 export interface LegalDocParams {
   docType: string;
 }
 
-/** 备份文件内容。 */
+/** 备份文件内容（兼容 v1 与 v2）。 */
 export interface BackupPayload {
   app: string;
   version: number;
@@ -83,13 +87,23 @@ export interface BackupPayload {
   settings: SleepSettings;
   mix: MixTrack[];
   timerMinutes: number;
+  diaryEntries?: SleepDiaryEntry[];
+  records?: SleepRecord[];
 }
 
 /** 从备份恢复前的预览结果。 */
 export interface BackupPreview {
   payload: BackupPayload;
   recipeCount: number;
+  diaryCount: number;
   hasSettings: boolean;
+}
+
+/** 2×4 桌面卡片里的一个快捷配方槽位。 */
+export interface CardRecipeSlot {
+  id: string;
+  name: string;
+  emoji: string;
 }
 
 /** 桌面卡片读取的快照（主进程写入 Preferences）。 */
@@ -98,4 +112,7 @@ export interface CardSnapshot {
   name: string;
   emoji: string;
   timerText: string;
+  streak: number;
+  bedtimeText: string;
+  slots: CardRecipeSlot[];
 }

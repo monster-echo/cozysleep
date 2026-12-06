@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AvSessionCommands, AvSessionController, NowPlayingInfo } from './AvSessionController';
 import { BackgroundKeepAlive } from './BackgroundKeepAlive';
@@ -16,7 +17,7 @@ const PUSH_FRAMES = 4096;
 /** 解码后的素材缓存上限（约 20 轨 × 1~2.5 MB）。 */
 const MAX_CACHE = 20;
 
-/** 交给引擎的一轨。path 是 rawfile 下的相对路径（不带 rawfile/ 前缀）。 */
+/** 交给引擎的一轨。path 可以是 rawfile 下的相对路径，也可以是应用沙箱内的绝对路径（/ 开头）。 */
 export interface MixTrackSpec {
   id: string;
   path: string;
@@ -24,6 +25,8 @@ export interface MixTrackSpec {
   volume: number;
   /** 素材预增益 0..1；小于等于 0 时按 1 处理 */
   preGain: number;
+  /** 是否为细节/瞬态音轨（开启智能声景递减时在后半程柔和衰减 50%） */
+  transient?: boolean;
 }
 
 export interface MixEngineOptions {
@@ -31,6 +34,8 @@ export interface MixEngineOptions {
   pauseOnHeadsetDisconnect: boolean;
   transportFadeInMs: number;
   transportFadeOutMs: number;
+  /** 智能声景递减：定时后半程将细节音轨渐降 50%，保留平稳底噪 */
+  smartStageFade?: boolean;
 }
 
 /** 引擎通知外界的事件；业务层据此记录入睡时长、弹提示等。 */
@@ -99,6 +104,7 @@ export class MixEngine {
   private flowCheckTimer: number = -1;
   private settleTimer: number = -1;
   private diagTimer: number = -1;
+  private wakeTimers: number[] = [];
   private pushMode: boolean = false;
   private pushing: boolean = false;
 
@@ -228,7 +234,7 @@ export class MixEngine {
       if (this.mixer.has(spec.id)) {
         this.mixer.setVolume(spec.id, gain);
       } else {
-        this.mixer.add(new MixTrack(spec.id, clip, gain, true, 700));
+        this.mixer.add(new MixTrack(spec.id, clip, gain, true, 700, spec.transient === true));
       }
       let state = this.findState(spec.id);
       if (!state) {
@@ -274,6 +280,7 @@ export class MixEngine {
     if (this.wantPlaying || this.isPreparing) {
       return;
     }
+    this.cancelWakeSequence();
     const context = this.context;
     if (!context || this.mixer.size() === 0) {
       return;
@@ -398,8 +405,39 @@ export class MixEngine {
     }
   }
 
+  /**
+   * 渐升轻柔唤醒钟声序列：按递增增益依次触发多声轻柔提示音，期间任意起播自动取消。
+   */
+  playWakeSequence(paths: string[], gains: number[], intervalMs: number): void {
+    this.cancelWakeSequence();
+    const count = Math.min(paths.length, gains.length);
+    for (let i = 0; i < count; i++) {
+      const path = paths[i];
+      const gain = gains[i];
+      const tid = setTimeout(() => {
+        this.playCue(path, gain).catch(() => {
+        });
+      }, i * intervalMs);
+      this.wakeTimers.push(tid);
+    }
+  }
+
+  cancelWakeSequence(): void {
+    for (const tid of this.wakeTimers) {
+      clearTimeout(tid);
+    }
+    this.wakeTimers = [];
+  }
+
+  evictCache(path: string): void {
+    if (this.cache.delete(path)) {
+      this.cacheOrder = this.cacheOrder.filter((p: string) => p !== path);
+    }
+  }
+
   /** 应用退出时释放；播放中的状态一并清掉。 */
   async release(): Promise<void> {
+    this.cancelWakeSequence();
     this.wantPlaying = false;
     this.pushing = false;
     this.rendering = false;
@@ -549,6 +587,7 @@ export class MixEngine {
     }
     // 2) 定时渐弱：最后 fadeMs 按等响度指数曲线衰减（10^(-3(1-left))，-60dB 归零）
     let level = this.transport;
+    let transientScale = 1;
     if (this.timerActive && this.wantPlaying) {
       const remaining = this.timerEndAt - now;
       if (remaining <= 0) {
@@ -561,7 +600,15 @@ export class MixEngine {
       } else {
         this.setFading(false);
       }
+      if (this.options.smartStageFade && this.timerTotalMs > 0 && remaining > 0) {
+        const progress = 1 - Math.max(0, Math.min(1, remaining / this.timerTotalMs));
+        if (progress > 0.5) {
+          const k = Math.min(1, (progress - 0.5) / 0.35);
+          transientScale = 1 - 0.5 * k;
+        }
+      }
     }
+    this.mixer.setTransientScale(transientScale, chunkMs);
     this.mixer.setMaster(level, chunkMs);
     this.mixer.render(out, frames, chunkMs);
     const done = this.mixer.collectFinished();
@@ -816,7 +863,20 @@ export class MixEngine {
       return null;
     }
     try {
-      const bytes = await context.resourceManager.getRawFileContent(path);
+      let bytes: Uint8Array;
+      if (path.startsWith('/')) {
+        const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+        try {
+          const size = fs.statSync(file.fd).size;
+          const buffer = new ArrayBuffer(size);
+          const read = fs.readSync(file.fd, buffer);
+          bytes = new Uint8Array(buffer, 0, read);
+        } finally {
+          fs.closeSync(file);
+        }
+      } else {
+        bytes = await context.resourceManager.getRawFileContent(path);
+      }
       const clip = WavCodec.decode(bytes, MIX_SAMPLE_RATE);
       this.cache.set(path, clip);
       this.cacheOrder.push(path);

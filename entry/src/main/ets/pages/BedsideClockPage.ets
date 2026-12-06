@@ -7,11 +7,6 @@ import { SleepStore } from '../services/SleepStore';
 
 const WEEKDAYS: string[] = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
-/** 极暗暖橙：亮度压得很低，夜里看一眼不刺眼，也不至于看不清。 */
-const AMBER: string = '#B8683C';
-const AMBER_DIM: string = '#7A4A33';
-const NIGHT: string = '#050608';
-
 /**
  * 床头微光时钟（Pro）：架在床头整夜常亮的极暗大字时钟。
  * 进入时窗口常亮 + 亮度压到最低 + 隐藏系统栏；离开时全部还原。
@@ -101,12 +96,12 @@ struct BedsideClockPage {
           Text(this.clock)
             .fontSize(156)
             .fontWeight(FontWeight.Bolder)
-            .fontColor(AMBER)
+            .fontColor($r('app.color.bedside_amber'))
             .fontFeature('"tnum" on')
             .accessibilityText(`现在是 ${this.clock}`)
           Text(this.dateText)
             .fontSize(18)
-            .fontColor(AMBER_DIM)
+            .fontColor($r('app.color.bedside_amber_dim'))
         }
         .offset({ x: this.shiftX, y: this.shiftY })
       }
@@ -117,18 +112,18 @@ struct BedsideClockPage {
       Row({ space: 14 }) {
         Text(`${this.store.recipeEmoji} ${this.store.recipeLabel}`)
           .fontSize(15)
-          .fontColor(AMBER_DIM)
+          .fontColor($r('app.color.bedside_amber_dim'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph(this.engine.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
             .fontSize(22)
-            .fontColor([AMBER])
+            .fontColor([$r('app.color.bedside_amber')])
         }
         .width(48)
         .height(48)
         .borderRadius(24)
-        .backgroundColor('#1A120D')
+        .backgroundColor($r('app.color.bedside_btn_bg'))
         .accessibilityText(this.engine.isPlaying ? '暂停助眠音' : '播放助眠音')
         .onClick(() => {
           this.store.togglePlay().catch(() => {
@@ -139,7 +134,7 @@ struct BedsideClockPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(NIGHT)
+    .backgroundColor($r('app.color.bedside_bg'))
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
     .accessibilityText('床头时钟，点按任意位置退出')
     .onClick(() => {

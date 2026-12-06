@@ -1,0 +1,19 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "Cozy Sleep: ultra-dark, offline ambient sound mixer and guided breathing" },
+    { "name": "EntryAbility_desc", "value": "Cozy Sleep main entry" },
+    { "name": "EntryAbility_label", "value": "Cozy Sleep" },
+    { "name": "reason_publish_agent_reminder", "value": "Used to gently remind you when it is time for bed" },
+    { "name": "EntryBackupAbility_desc", "value": "Cozy Sleep local data backup and restore" },
+    { "name": "widget_display_name", "value": "Sleep Now" },
+    { "name": "widget_2x2_name", "value": "Sleep Now" },
+    { "name": "widget_2x2_desc", "value": "One tap to start tonight's sleep mix" },
+    { "name": "widget_1x2_name", "value": "Mini Sleep Bar" },
+    { "name": "widget_1x2_desc", "value": "Compact desktop bar for instant ambient playback" },
+    { "name": "widget_2x4_name", "value": "Sleep Board" },
+    { "name": "widget_2x4_desc", "value": "Shows sleep streak, bedtime goal, and 3 quick recipes" },
+    { "name": "shortcut_sleep_now", "value": "Sleep Now" },
+    { "name": "shortcut_nap_20", "value": "20-Min Power Nap" },
+    { "name": "shortcut_breathe_478", "value": "4-7-8 Breathing" }
+  ]
+}

@@ -41,3 +41,7 @@ release/
 
 # 环境录音输入（采购素材放这里，不进包）
 assets/sounds-in/
+
+# 单测与对比度审计临时产物
+.test-out/
+audit/

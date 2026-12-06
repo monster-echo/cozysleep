@@ -4,10 +4,11 @@ import { Motion, Space, Type } from '../common/Theme';
 import { CozySideRail } from '../components/CozyTabBar';
 import { MixSheet } from '../components/MixSheet';
 import { ProSheet } from '../components/ProSheet';
-import { LaunchIntent } from '../services/LaunchIntent';
+import { LaunchIntent, PendingLaunchIntent } from '../services/LaunchIntent';
 import { SleepStore } from '../services/SleepStore';
 import { BreatheView } from '../views/BreatheView';
 import { SleepHomeView } from '../views/SleepHomeView';
+import { SleepLogView } from '../views/SleepLogView';
 import { SoundLibraryView } from '../views/SoundLibraryView';
 
 /**
@@ -35,12 +36,9 @@ struct Index {
     this.store.refreshStats();
   }
 
-  private applyIntent(code: string): void {
-    if (code === LaunchIntent.SLEEP_NOW) {
-      this.store.quickSleep().catch(() => {
-      });
-    } else if (code === LaunchIntent.BEDTIME) {
-      this.store.tab = 0;
+  private applyIntent(intent: PendingLaunchIntent): void {
+    if (intent.code.length > 0 || intent.recipeId.length > 0) {
+      this.store.applyLaunchIntent(intent);
     }
   }
 
@@ -77,7 +75,7 @@ struct Index {
     const wide = this.store.breakpoint !== 'sm';
     const options: SheetOptions = {
       detents: [fitContent && wide ? SheetSize.FIT_CONTENT : SheetSize.MEDIUM, SheetSize.LARGE],
-      dragBar: true,
+      dragBar: dragBar,
       showClose: false,
       preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
       width: wide ? 560 : undefined,
@@ -115,6 +113,11 @@ struct Index {
                 BreatheView()
               }
               .tabBar(this.tabItem(2, $r('sys.symbol.wind'), '呼吸'))
+
+              TabContent() {
+                SleepLogView()
+              }
+              .tabBar(this.tabItem(3, $r('sys.symbol.calendar'), '记录'))
             }
             .width('100%')
             .layoutWeight(1)
@@ -157,7 +160,7 @@ struct Index {
       }
     })
     .bindSheet(this.store.showMixSheet, this.mixSheet(),
-      this.sheetOptions(true, false, () => {
+      this.sheetOptions(true, true, () => {
         this.store.showMixSheet = false;
       }))
   }

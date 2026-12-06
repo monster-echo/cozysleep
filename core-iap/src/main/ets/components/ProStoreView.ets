@@ -1,4 +1,3 @@
-import { ProBadge } from 'core-shell';
 import { IapProductDisplay } from '../IapService';
 
 export interface ProBenefit {
@@ -8,9 +7,7 @@ export interface ProBenefit {
 }
 
 /**
- * Pro 购买页的统一模板（设计规范 §4.2）：
- * 顶部插画区（各 App 自带）→ 标题 → 权益列表 → 免费 / Pro 对比（可折叠）→ 主按钮 → 恢复购买 → 脚注。
- * 本组件只负责展示与回调，不直接碰支付接口。
+ * Pro 购买页统一模板：顶部品牌区 → 标题 → 权益列表（含副标题） → 购买按钮（同步到真实价格后可点） → 重试 / 恢复购买。
  */
 @ComponentV2
 export struct ProStoreView {
@@ -19,8 +16,9 @@ export struct ProStoreView {
   @Param benefits: ProBenefit[] = [];
   @Param comparison: string[] = [];
   @Param product: IapProductDisplay | undefined = undefined;
-  /** 价格是否真的来自应用市场；未同步时主按钮不展示售价 */
+  /** 价格是否来自应用市场查询结果；未同步时禁用主购买按钮，避免以未知价格发起下单 */
   @Param priceKnown: boolean = false;
+  @Param catalogLoading: boolean = false;
   @Param isPro: boolean = false;
   @Param busy: boolean = false;
   @Param iapSupported: boolean = true;
@@ -28,11 +26,16 @@ export struct ProStoreView {
   @BuilderParam hero: () => void = this.emptyHero;
   @Event onBuy: () => void = () => {};
   @Event onRestore: () => void = () => {};
+  @Event onRetryCatalog: () => void = () => {};
 
   @Local comparisonOpen: boolean = false;
 
   @Builder
   emptyHero() {
+  }
+
+  private canBuy(): boolean {
+    return !this.busy && !this.isPro && this.iapSupported && !this.catalogLoading;
   }
 
   private buyLabel(): string {
@@ -41,6 +44,12 @@ export struct ProStoreView {
     }
     if (this.isPro) {
       return '已解锁';
+    }
+    if (!this.iapSupported) {
+      return '立即解锁';
+    }
+    if (this.catalogLoading) {
+      return '正在获取商品…';
     }
     const price = this.priceKnown && this.product ? this.product.priceText : '';
     return price ? `${price} 立即解锁` : '立即解锁';
@@ -53,7 +62,7 @@ export struct ProStoreView {
         Image(benefit.icon)
           .width(24)
           .height(24)
-          .fillColor($r('app.color.accent_strong'))
+          .fillColor($r('app.color.accent_text'))
       }
       .width(44)
       .height(44)
@@ -66,6 +75,12 @@ export struct ProStoreView {
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
+        if (benefit.desc.length > 0) {
+          Text(benefit.desc)
+            .fontSize(13)
+            .lineHeight(19)
+            .fontColor($r('app.color.ink_secondary'))
+        }
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -114,6 +129,7 @@ export struct ProStoreView {
               .fontColor($r('app.color.accent_text'))
           }
           .width('100%')
+          .constraintSize({ minHeight: 44 })
           .onClick(() => {
             this.comparisonOpen = !this.comparisonOpen;
           })
@@ -138,7 +154,7 @@ export struct ProStoreView {
         Text(this.statusMsg)
           .fontSize(13)
           .lineHeight(20)
-          .fontColor($r('app.color.ink_secondary'))
+          .fontColor($r('app.color.ink_primary'))
           .padding(12)
           .width('100%')
           .borderRadius(12)
@@ -150,13 +166,25 @@ export struct ProStoreView {
         .height(50)
         .fontSize(16)
         .fontWeight(FontWeight.Bold)
-        .fontColor(Color.White)
+        .fontColor($r('app.color.on_accent'))
         .backgroundColor(this.isPro ? $r('app.color.pro_gold') : $r('app.color.accent_strong'))
         .borderRadius(16)
-        .enabled(!this.busy && !this.isPro && this.iapSupported)
-        .opacity(this.iapSupported || this.isPro ? 1 : 0.45)
-        .accessibilityText(this.iapSupported || this.isPro ? this.buyLabel() : '暂不可用')
+        .enabled(this.canBuy())
+        .opacity(this.canBuy() || this.isPro ? 1 : 0.45)
+        .accessibilityText(this.canBuy() || this.isPro ? this.buyLabel() : '暂不可购买')
         .onClick(() => this.onBuy())
+
+      if (!this.isPro && this.iapSupported && !this.catalogLoading && !this.priceKnown) {
+        Button('重新获取商品信息')
+          .width('100%')
+          .height(44)
+          .fontSize(15)
+          .fontColor($r('app.color.accent_text'))
+          .backgroundColor($r('app.color.accent_soft'))
+          .borderRadius(14)
+          .enabled(!this.busy)
+          .onClick(() => this.onRetryCatalog())
+      }
 
       if (!this.isPro && this.iapSupported) {
         Button('恢复购买')
@@ -166,11 +194,10 @@ export struct ProStoreView {
           .fontColor($r('app.color.ink_primary'))
           .backgroundColor(Color.Transparent)
           .borderRadius(14)
-          .border({ width: 1, color: $r('app.color.line') })
+          .border({ width: 1, color: $r('app.color.field_border') })
           .enabled(!this.busy)
           .onClick(() => this.onRestore())
       }
-
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 16, bottom: 32 })

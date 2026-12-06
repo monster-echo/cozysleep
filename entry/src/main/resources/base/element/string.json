@@ -9,6 +9,11 @@
     { "name": "widget_2x2_name", "value": "一键入睡" },
     { "name": "widget_2x2_desc", "value": "点一下立刻播放今晚的助眠配方" },
     { "name": "widget_1x2_name", "value": "迷你入睡条" },
-    { "name": "widget_1x2_desc", "value": "桌面上的迷你一键入睡卡片（Pro）" }
+    { "name": "widget_1x2_desc", "value": "极简一行桌面助眠入口，点按即播" },
+    { "name": "widget_2x4_name", "value": "助眠看板" },
+    { "name": "widget_2x4_desc", "value": "展示连续陪伴夜晚、就寝目标与 3 个快捷助眠配方" },
+    { "name": "shortcut_sleep_now", "value": "一键入睡" },
+    { "name": "shortcut_nap_20", "value": "午间小憩 20 分钟" },
+    { "name": "shortcut_breathe_478", "value": "4-7-8 助眠呼吸" }
   ]
 }

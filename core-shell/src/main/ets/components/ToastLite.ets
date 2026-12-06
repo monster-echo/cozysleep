@@ -48,8 +48,8 @@ export struct ToastHost {
       if (this.visible) {
         Text(this.state.text)
           .fontSize(14)
-          .fontColor(Color.White)
-          .backgroundColor('#E633291F')
+          .fontColor($r('app.color.toast_ink'))
+          .backgroundColor($r('app.color.toast_bg'))
           .borderRadius(12)
           .padding({ left: 16, right: 16, top: 10, bottom: 10 })
           .margin({ bottom: 96 })

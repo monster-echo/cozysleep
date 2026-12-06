@@ -7,7 +7,7 @@ export struct ProBadge {
     Text(this.label)
       .fontSize(12)
       .fontWeight(FontWeight.Bold)
-      .fontColor(Color.White)
+      .fontColor($r('app.color.on_accent'))
       .padding({ left: 6, right: 6, top: 1, bottom: 1 })
       .borderRadius(6)
       .backgroundColor($r('app.color.pro_gold'))

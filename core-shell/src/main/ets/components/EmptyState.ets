@@ -67,7 +67,7 @@ export struct EmptyState {
             }
           }, (action: QuickAction) => action.title)
         }
-        .columnsTemplate(this.columns === 3 ? '1fr 1fr 1fr' : '1fr 1fr')
+        .columnsTemplate(this.columns === 1 ? '1fr' : this.columns === 3 ? '1fr 1fr 1fr' : '1fr 1fr')
         .columnsGap(10)
         .rowsGap(10)
         .height(Math.ceil(this.actions.length / this.columns) * 98)

@@ -1,0 +1,49 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "sleep_now",
+      "label": "$string:shortcut_sleep_now",
+      "icon": "$media:ic_shortcut_sleep",
+      "wants": [
+        {
+          "bundleName": "tech.zhongbei.cozysleep",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "menuCode": "sleepNow"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "nap_20",
+      "label": "$string:shortcut_nap_20",
+      "icon": "$media:ic_shortcut_nap",
+      "wants": [
+        {
+          "bundleName": "tech.zhongbei.cozysleep",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "menuCode": "nap20"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "breathe_478",
+      "label": "$string:shortcut_breathe_478",
+      "icon": "$media:ic_shortcut_breathe",
+      "wants": [
+        {
+          "bundleName": "tech.zhongbei.cozysleep",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "menuCode": "breathe"
+          }
+        }
+      ]
+    }
+  ]
+}

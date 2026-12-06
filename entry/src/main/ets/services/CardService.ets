@@ -1,8 +1,7 @@
-import { formBindingData, formProvider } from '@kit.FormKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FormBridge, FormSnapshotStore } from 'core-widget';
 import { PrefsStore } from 'core-storage';
-import { CardSnapshot } from '../common/Types';
+import { CardRecipeSlot, CardSnapshot } from '../common/Types';
 
 const TAG = 'CozyCard';
 
@@ -12,45 +11,111 @@ export interface CardPayload {
   name: string;
   emoji: string;
   timerText: string;
+  streak: number;
+  bedtimeText: string;
+  slot1Id: string;
+  slot1Name: string;
+  slot1Emoji: string;
+  slot2Id: string;
+  slot2Name: string;
+  slot2Emoji: string;
+  slot3Id: string;
+  slot3Name: string;
+  slot3Emoji: string;
+}
+
+const DEFAULT_SLOTS: CardRecipeSlot[] = [
+  { id: 'storm_night', name: '雷雨夜', emoji: '☔' },
+  { id: 'seaside', name: '海边露营', emoji: '🌊' },
+  { id: 'winter_fire', name: '冬夜壁炉', emoji: '🔥' }
+];
+
+function sanitizeCardEmoji(raw: string, fallback: string): string {
+  if (!raw || raw.indexOf('\uD83C\uDF27') >= 0) {
+    return fallback;
+  }
+  return raw;
 }
 
 /**
- * 桌面「一键入睡」卡片的数据同步。
- * 主进程把当前配方写成快照放进 Preferences，并推给桌面上所有卡片；卡片进程只读快照。
- * 卡片由用户在桌面长按图标 → 服务卡片里添加（系统不再允许应用代为添加）。
+ * 桌面「一键入睡」与「助眠看板（2×4）」卡片的数据同步。
  */
 export class CardService {
   static emptySnapshot(): CardSnapshot {
-    const snapshot: CardSnapshot = { hasRecipe: false, name: '雷雨夜', emoji: '☔', timerText: '30 分钟渐弱' };
+    const snapshot: CardSnapshot = {
+      hasRecipe: false,
+      name: '雷雨夜',
+      emoji: '☔',
+      timerText: '30 分钟渐弱',
+      streak: 0,
+      bedtimeText: '30 分钟渐弱',
+      slots: DEFAULT_SLOTS.slice()
+    };
     return snapshot;
   }
 
   static toPayload(snapshot: CardSnapshot): CardPayload {
+    const s0 = snapshot.slots.length > 0 ? snapshot.slots[0] : DEFAULT_SLOTS[0];
+    const s1 = snapshot.slots.length > 1 ? snapshot.slots[1] : DEFAULT_SLOTS[1];
+    const s2 = snapshot.slots.length > 2 ? snapshot.slots[2] : DEFAULT_SLOTS[2];
     const payload: CardPayload = {
       hasRecipe: snapshot.hasRecipe,
       name: snapshot.name,
-      emoji: snapshot.emoji,
-      timerText: snapshot.timerText
+      emoji: sanitizeCardEmoji(snapshot.emoji, '☔'),
+      timerText: snapshot.timerText,
+      streak: snapshot.streak,
+      bedtimeText: snapshot.bedtimeText,
+      slot1Id: s0.id,
+      slot1Name: s0.name,
+      slot1Emoji: sanitizeCardEmoji(s0.emoji, '☔'),
+      slot2Id: s1.id,
+      slot2Name: s1.name,
+      slot2Emoji: sanitizeCardEmoji(s1.emoji, '🌊'),
+      slot3Id: s2.id,
+      slot3Name: s2.name,
+      slot3Emoji: sanitizeCardEmoji(s2.emoji, '🔥')
     };
     return payload;
   }
 
-  /** 卡片进程：读快照。从未写入过时给一个可用的默认配方，卡片不至于空白。 */
   static read(prefs: PrefsStore): CardSnapshot {
     const json = FormSnapshotStore.readSnapshot(prefs);
     if (!json) {
       return CardService.emptySnapshot();
     }
     try {
-      const parsed = JSON.parse(json) as CardSnapshot;
+      const parsed = JSON.parse(json) as Partial<CardSnapshot>;
       if (!parsed || typeof parsed.name !== 'string') {
         return CardService.emptySnapshot();
+      }
+      const slots: CardRecipeSlot[] = [];
+      if (Array.isArray(parsed.slots)) {
+        for (const sl of parsed.slots) {
+          if (sl && typeof sl.id === 'string' && typeof sl.name === 'string') {
+            slots.push({
+              id: sl.id,
+              name: sl.name,
+              emoji: sanitizeCardEmoji(typeof sl.emoji === 'string' ? sl.emoji : '🌙', '🌙')
+            });
+          }
+        }
+      }
+      for (const def of DEFAULT_SLOTS) {
+        if (slots.length >= 3) {
+          break;
+        }
+        slots.push(def);
       }
       const snapshot: CardSnapshot = {
         hasRecipe: parsed.hasRecipe === true,
         name: parsed.name || '雷雨夜',
-        emoji: typeof parsed.emoji === 'string' ? parsed.emoji : '☔',
-        timerText: typeof parsed.timerText === 'string' ? parsed.timerText : '30 分钟渐弱'
+        emoji: sanitizeCardEmoji(typeof parsed.emoji === 'string' ? parsed.emoji : '☔', '☔'),
+        timerText: typeof parsed.timerText === 'string' ? parsed.timerText : '30 分钟渐弱',
+        streak: typeof parsed.streak === 'number' && parsed.streak >= 0 ? parsed.streak : 0,
+        bedtimeText: typeof parsed.bedtimeText === 'string' && parsed.bedtimeText
+          ? parsed.bedtimeText
+          : '30 分钟渐弱',
+        slots: slots.slice(0, 3)
       };
       return snapshot;
     } catch (_e) {
@@ -58,7 +123,6 @@ export class CardService {
     }
   }
 
-  /** 主进程：写快照并刷新桌面上已有的卡片。任何一步失败都不影响主流程。 */
   static publish(prefs: PrefsStore, snapshot: CardSnapshot): void {
     try {
       FormSnapshotStore.saveSnapshot(prefs, JSON.stringify(snapshot));
@@ -70,7 +134,6 @@ export class CardService {
     }
   }
 
-  /** 卡片进程：记下新添加的卡片 ID，之后主进程刷新时才知道推给谁。 */
   static trackForm(prefs: PrefsStore, formId: string): void {
     if (formId) {
       FormSnapshotStore.addFormId(prefs, formId);

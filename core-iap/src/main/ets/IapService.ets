@@ -29,6 +29,8 @@ export interface IapActionResult {
   /** 命中的商品 ID；失败为空串 */
   productId: string;
   message: string;
+  /** 商品已在当前账号下拥有（1001860051），上层应自动转入恢复流程 */
+  alreadyOwned?: boolean;
 }
 
 /** 接口返回的原始订单数据：新 API 只有 jwsPurchaseOrder，旧 API 是扁平 JSON。 */
@@ -170,9 +172,15 @@ export class IapService {
         message: `已解锁「${product.title}」`
       };
     } catch (e) {
+      const code: number | undefined = (e as BusinessError)?.code;
       hilog.error(0x0001, TAG, 'purchase failed product=%{public}s err=%{public}s',
         product.productId, IapService.errText(e));
-      return { success: false, productId: '', message: `支付未完成：${IapService.friendlyError(e)}` };
+      return {
+        success: false,
+        productId: '',
+        message: `支付未完成：${IapService.friendlyError(e)}`,
+        alreadyOwned: code === 1001860051
+      };
     }
   }
 
@@ -186,15 +194,15 @@ export class IapService {
     }
     try {
       let bestProduct = '';
-      /** 账号下确实有已支付的买断订单，但都不是本 App 配置的商品。 */
       let sawPaidOrder = false;
+      let token: string | undefined = undefined;
       for (let page = 1; page <= MAX_QUERY_PAGES; page++) {
         const param: iap.QueryPurchasesParameter = {
           productType: iap.ProductType.NONCONSUMABLE,
           queryType: iap.PurchaseQueryType.ALL
         };
-        if (page > 1) {
-          param.continuationToken = IapService.lastToken;
+        if (page > 1 && token) {
+          param.continuationToken = token;
         }
         const res = await iap.queryPurchases(context, param);
         const list: string[] = res.purchaseDataList || [];
@@ -204,7 +212,6 @@ export class IapService {
             continue;
           }
           sawPaidOrder = true;
-          // 恢复权益视为发货，顺手把可能未确认的订单补 finish。
           if (order.purchaseToken && order.orderId) {
             await IapService.finishOrder(context, order.purchaseToken, order.orderId);
           }
@@ -212,12 +219,11 @@ export class IapService {
             bestProduct = order.productId;
           }
         }
-        IapService.lastToken = res.continuationToken || '';
-        if (!IapService.lastToken) {
+        token = res.continuationToken ? res.continuationToken : undefined;
+        if (!token) {
           break;
         }
       }
-      IapService.lastToken = '';
       if (!bestProduct) {
         return {
           success: false,
@@ -228,13 +234,10 @@ export class IapService {
       hilog.info(0x0001, TAG, 'restore ok product=%{public}s', bestProduct);
       return { success: true, productId: bestProduct, message: '已恢复买断权益' };
     } catch (e) {
-      IapService.lastToken = '';
       hilog.warn(0x0001, TAG, 'restore failed: %{public}s', IapService.errText(e));
       return { success: false, productId: '', message: IapService.friendlyError(e) };
     }
   }
-
-  private static lastToken: string = '';
 
   private static parsePayload(raw: string): object | null {
     if (!raw) {
@@ -319,10 +322,14 @@ export class IapService {
   private static friendlyError(e: Object): string {
     const code: number | undefined = (e as BusinessError)?.code;
     switch (code) {
+      case 401:
+        return '请求参数异常，请稍后重试';
       case 801:
         return UNSUPPORTED_MSG;
       case 1001860000:
         return '已取消支付';
+      case 1001860001:
+        return '支付环境暂不可用，请稍后重试';
       case 1001860002:
         return '应用未授权，请通过华为应用市场安装后重试';
       case 1001860003:
@@ -335,8 +342,16 @@ export class IapService {
         return '当前地区暂未上架该商品';
       case 1001860050:
         return '请先登录华为账号';
+      case 1001860051:
+        return '当前账号已拥有该商品，正在恢复权益';
       case 1001860054:
         return '当前账号所在国家或地区不支持应用内购买';
+      case 1001860056:
+        return '无法打开收银台，请回到前台后重试';
+      case 1001860059:
+        return '存在待确认订单，请点「恢复购买」重试';
+      case 1001860060:
+        return '购买请求正在处理中，请稍候';
       default:
         break;
     }

@@ -51,21 +51,45 @@ export class WavCodec {
     if (dataStart < 0) {
       throw new Error('wav has no data chunk');
     }
-    // 1 = PCM，0xFFFE = WAVE_FORMAT_EXTENSIBLE（子格式仍是 PCM 时子格式 GUID 的前两字节也是 1）
-    if (bits !== 16 || (format !== 1 && format !== 0xFFFE)) {
+    const isPcm = format === 1 || format === 0xFFFE;
+    const isFloat = format === 3 && bits === 32;
+    if (!isFloat && !(isPcm && (bits === 8 || bits === 16 || bits === 24 || bits === 32))) {
       throw new Error(`unsupported wav format: fmt=${format} bits=${bits}`);
     }
-    if (channels < 1 || channels > 2 || rate < 8000 || rate > 48000) {
+    if (channels < 1 || channels > 2 || rate < 8000 || rate > 96000) {
       throw new Error(`unsupported wav layout: ch=${channels} rate=${rate}`);
     }
-    const total = Math.floor(dataLen / 2);
+    const bytesPerSample = bits >> 3;
+    const total = Math.floor(dataLen / bytesPerSample);
     if (total < channels) {
       throw new Error('wav data chunk is empty');
     }
-    // 逐样本读而不是直接拿 Int16Array 视图：data 块的起始偏移不保证 2 字节对齐
+    // 逐样本解码为统一 16-bit 有符号整型：data 块起始偏移不保证字节对齐
     const samples = new Int16Array(total);
-    for (let i = 0; i < total; i++) {
-      samples[i] = view.getInt16(dataStart + i * 2, true);
+    if (bits === 16) {
+      for (let i = 0; i < total; i++) {
+        samples[i] = view.getInt16(dataStart + i * 2, true);
+      }
+    } else if (bits === 24) {
+      for (let i = 0; i < total; i++) {
+        const off = dataStart + i * 3;
+        const b1 = view.getUint8(off + 1);
+        const b2 = view.getInt8(off + 2);
+        samples[i] = (b2 << 8) | b1;
+      }
+    } else if (isFloat) {
+      for (let i = 0; i < total; i++) {
+        const f = Math.max(-1, Math.min(1, view.getFloat32(dataStart + i * 4, true)));
+        samples[i] = Math.round(f * 32767);
+      }
+    } else if (bits === 32) {
+      for (let i = 0; i < total; i++) {
+        samples[i] = view.getInt32(dataStart + i * 4, true) >> 16;
+      }
+    } else {
+      for (let i = 0; i < total; i++) {
+        samples[i] = (view.getUint8(dataStart + i) - 128) << 8;
+      }
     }
     const clip: PcmClip = {
       samples: samples,

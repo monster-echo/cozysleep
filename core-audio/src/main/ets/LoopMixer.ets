@@ -16,6 +16,8 @@ export class MixTrack {
   readonly clip: PcmClip;
   /** true = 循环播放；false = 一次性提示音，放完自动结束 */
   readonly loop: boolean;
+  /** 是否属于事件/细节型音轨（智能声景递减在后半程对其做温和衰减） */
+  readonly transient: boolean;
   /** 用户设定的音量（0..1，已含素材预增益） */
   volume: number;
   /** 当前实际增益，含斜坡过程 */
@@ -31,10 +33,12 @@ export class MixTrack {
   /** 调用方要求移除：先淡出，静音后才真正拿掉 */
   removing: boolean = false;
 
-  constructor(id: string, clip: PcmClip, volume: number, loop: boolean, fadeInMs: number) {
+  constructor(id: string, clip: PcmClip, volume: number, loop: boolean, fadeInMs: number,
+    transient: boolean = false) {
     this.id = id;
     this.clip = clip;
     this.loop = loop;
+    this.transient = transient;
     this.volume = Math.max(0, Math.min(1, volume));
     this.gain = 0;
     this.target = this.volume;
@@ -60,6 +64,10 @@ export class LoopMixer {
   private master: number = 1;
   private masterTarget: number = 1;
   private masterRampLeft: number = 0;
+  /** 智能声景递减：对 transient 细节轨的缩放系数（1..0.5） */
+  private transientScale: number = 1;
+  private transientTarget: number = 1;
+  private transientRampLeft: number = 0;
   /** 由轨数与音量决定的余量系数，轨集合变化时重算 */
   private headroom: number = 1;
 
@@ -144,6 +152,11 @@ export class LoopMixer {
     this.masterRampLeft = Math.max(0, rampMs);
   }
 
+  setTransientScale(target: number, rampMs: number): void {
+    this.transientTarget = Math.max(0, Math.min(1, target));
+    this.transientRampLeft = Math.max(0, rampMs);
+  }
+
   masterNow(): number {
     return this.master;
   }
@@ -179,6 +192,14 @@ export class LoopMixer {
     const accCue = this.accCue;
     accMix.fill(0, 0, count);
     accCue.fill(0, 0, count);
+    const ts0 = this.transientScale;
+    let ts1 = this.transientTarget;
+    if (this.transientRampLeft > 0) {
+      const kt = Math.min(1, chunkMs / this.transientRampLeft);
+      ts1 = ts0 + (this.transientTarget - ts0) * kt;
+      this.transientRampLeft -= chunkMs;
+    }
+    this.transientScale = ts1;
     for (const t of this.tracks) {
       if (t.gain < 0.00001 && t.target < 0.00001 && !t.removing && t.rampLeft <= 0 && t.cursor === 0) {
         continue;
@@ -196,9 +217,11 @@ export class LoopMixer {
         t.rampLeft -= chunkMs;
       }
       t.gain = g1;
+      const eff0 = t.loop && t.transient ? g0 * ts0 : g0;
+      const eff1 = t.loop && t.transient ? g1 * ts1 : g1;
       // 增益里预先乘上 int16 的归一系数
-      const gStep = (g1 - g0) / frames * INV;
-      let g = g0 * INV;
+      const gStep = (eff1 - eff0) / frames * INV;
+      let g = eff0 * INV;
       let pos = t.cursor;
       if (!stereo) {
         for (let i = 0; i < frames; i++) {

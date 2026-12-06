@@ -1,6 +1,6 @@
 /**
  * 独立页面的通用窗体：只做「宽度上限 + 居中」。
- * 不加任何 padding，页面自己的留白与顶栏保持一致；宽屏时内容在两侧留白。
+ * 采用 layoutWeight(1) 填充顶栏下方的剩余高度，避免与 AppTopBar 叠加时溢出视口。
  */
 @ComponentV2
 export struct PageShell {
@@ -22,7 +22,7 @@ export struct PageShell {
       .constraintSize({ maxWidth: this.maxWidth > 0 ? this.maxWidth : '100%' })
     }
     .width('100%')
-    .height('100%')
+    .layoutWeight(1)
     .justifyContent(FlexAlign.Center)
   }
 }

@@ -133,8 +133,49 @@ export class SoundCatalog {
   static readonly CUE_OUT: string = 'sounds/breath_out.wav';
   static readonly CUE_DONE: string = 'sounds/breath_done.wav';
 
+  /** 稳态连续底噪 ID 集合；不在此集合内的归为细节/瞬态音轨，参与「智能声景递减」。 */
+  private static readonly STEADY_IDS: Set<string> = new Set<string>([
+    'rain_light', 'rain_heavy', 'rain_window', 'rain_leaves',
+    'ocean_waves', 'stream', 'waterfall', 'lake_lap', 'breeze',
+    'fan', 'aircon', 'cabin_hum', 'humidifier', 'hair_dryer', 'shower',
+    'white', 'pink', 'brown', 'gray', 'binaural_3', 'binaural_6'
+  ]);
+
+  private static customDefs: SoundDef[] = [];
+
+  static setCustomSounds(defs: SoundDef[]): void {
+    SoundCatalog.customDefs = defs.slice();
+  }
+
+  static customSounds(): SoundDef[] {
+    return SoundCatalog.customDefs.slice();
+  }
+
+  static isTransient(id: string): boolean {
+    if (id.startsWith('custom_')) {
+      return false;
+    }
+    return !SoundCatalog.STEADY_IDS.has(id);
+  }
+
+  static allValidIds(): string[] {
+    const ids: string[] = [];
+    for (const d of SoundCatalog.ALL) {
+      ids.push(d.id);
+    }
+    for (const c of SoundCatalog.customDefs) {
+      ids.push(c.id);
+    }
+    return ids;
+  }
+
   static find(id: string): SoundDef | null {
     for (const def of SoundCatalog.ALL) {
+      if (def.id === id) {
+        return def;
+      }
+    }
+    for (const def of SoundCatalog.customDefs) {
       if (def.id === id) {
         return def;
       }
@@ -144,7 +185,10 @@ export class SoundCatalog {
 
   static byCategory(category: string): SoundDef[] {
     if (category === 'all') {
-      return SoundCatalog.ALL.slice();
+      return SoundCatalog.ALL.concat(SoundCatalog.customDefs);
+    }
+    if (category === 'custom') {
+      return SoundCatalog.customDefs.slice();
     }
     return SoundCatalog.ALL.filter((def: SoundDef) => def.category === category);
   }
@@ -187,6 +231,9 @@ export class SoundCatalog {
     }
     if (category === 'noise') {
       return '纯噪音';
+    }
+    if (category === 'custom') {
+      return '本机导入';
     }
     if (category === 'mine') {
       return '我的配方';

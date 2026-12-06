@@ -1,15 +1,50 @@
 import { common } from '@kit.AbilityKit';
+import { pasteboard } from '@kit.BasicServicesKit';
+import { vibrator } from '@kit.SensorServiceKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { IapActionResult, IapProduct, IapService, ProLicense } from 'core-iap';
 import { MixEngine, MixEngineOptions, MixTrackSpec, NowPlayingInfo } from 'core-audio';
 import { Ids, PrefsStore } from 'core-storage';
 import { ToastQueue } from 'core-shell';
 import { AppConstants } from '../common/Constants';
-import { BackupPayload, BackupPreview, BedtimeReminder, CardSnapshot, MixTrack, SleepRecipe, SleepRecord,
-  SleepSettings, SleepStats, SoundDef } from '../common/Types';
+import {
+  BackupPayload,
+  BackupPreview,
+  BedtimeReminder,
+  CardRecipeSlot,
+  CardSnapshot,
+  CustomSoundMeta,
+  MixTrack,
+  SleepRecipe,
+  SleepRecord,
+  SleepSettings,
+  SleepStats,
+  SoundDef
+} from '../common/Types';
 import { SoundCatalog } from '../data/SoundCatalog';
+import { decodeRecipeCode, encodeRecipeCode } from '../model/RecipeCodec';
+import {
+  CustomBreathCadence,
+  DEFAULT_CUSTOM_BREATH,
+  MIN_BREATHE_SESSION_MS,
+  SleepDiaryEntry,
+  WindDownState,
+  computeCombinedStats,
+  emptyStatsSummary,
+  formatSleepDiaryCsv,
+  formatSleepDiaryMarkdown,
+  isValidAutoSleepSession,
+  mergeDiaryEntries,
+  normalizeBreathSessionMinutes,
+  normalizeCustomBreathCadence,
+  normalizeDiaryEntry,
+  resolveWindDownState,
+  toggleWindDownItem
+} from '../model/SleepDiaryLogic';
 import { BackupService } from './BackupService';
 import { CardService } from './CardService';
+import { CustomSoundService } from './CustomSoundService';
+import { LaunchIntent, PendingLaunchIntent } from './LaunchIntent';
 import { ReminderService } from './ReminderService';
 
 const TAG = 'CozyStore';
@@ -31,11 +66,19 @@ const KEY_PRIVACY = 'privacy.accepted';
 const KEY_MIX = 'mix.tracks';
 const KEY_RECIPE_ID = 'mix.recipeId';
 const KEY_TIMER = 'timer.minutes';
+const KEY_NAP_TIMER = 'nap.minutes';
 const KEY_SETTINGS = 'settings';
+const KEY_SETTINGS_UPDATED_AT = 'settings.updatedAt';
 const KEY_RECIPES = 'recipes.mine';
 const KEY_RECORDS = 'sleep.records';
+const KEY_DIARY = 'sleep.diary';
+const KEY_WIND_DOWN = 'sleep.windDown';
+const KEY_CUSTOM_SOUNDS = 'sounds.custom';
 const KEY_REMINDER = 'bedtime.reminder';
 const KEY_REMINDER_ID = 'bedtime.reminderId';
+const KEY_BREATHE_MODE = 'breathe.modeIndex';
+const KEY_BREATHE_MINUTES = 'breathe.sessionMinutes';
+const KEY_BREATHE_CUSTOM = 'breathe.customCadence';
 
 const DEFAULT_RECIPE_ID = 'storm_night';
 
@@ -49,7 +92,9 @@ function defaultSettings(): SleepSettings {
     pauseOnHeadsetDisconnect: true,
     breatheHaptics: true,
     breatheTone: true,
-    reduceMotion: false
+    reduceMotion: false,
+    smartStageFade: false,
+    napWakeUp: true
   };
   return settings;
 }
@@ -57,19 +102,6 @@ function defaultSettings(): SleepSettings {
 function defaultReminder(): BedtimeReminder {
   const reminder: BedtimeReminder = { enabled: false, hour: 23, minute: 0 };
   return reminder;
-}
-
-function emptyStats(): SleepStats {
-  const stats: SleepStats = { nights: 0, streak: 0, avgMinutes: 0, thisWeek: 0 };
-  return stats;
-}
-
-/** 本地日期键 YYYY-MM-DD。 */
-function dayKey(ms: number): string {
-  const d = new Date(ms);
-  const m = (d.getMonth() + 1).toString().padStart(2, '0');
-  const day = d.getDate().toString().padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
 }
 
 function copyTracks(tracks: MixTrack[]): MixTrack[] {
@@ -84,8 +116,13 @@ function copyRecipes(recipes: SleepRecipe[]): SleepRecipe[] {
   const out: SleepRecipe[] = [];
   for (const r of recipes) {
     out.push({
-      id: r.id, name: r.name, emoji: r.emoji, tracks: copyTracks(r.tracks),
-      isBuiltIn: false, createdAt: r.createdAt
+      id: r.id,
+      name: r.name,
+      emoji: r.emoji,
+      tracks: copyTracks(r.tracks),
+      isBuiltIn: false,
+      createdAt: r.createdAt,
+      defaultTimerMinutes: r.defaultTimerMinutes
     });
   }
   return out;
@@ -95,11 +132,18 @@ function hhmm(hour: number, minute: number): string {
   return `${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`;
 }
 
+export function copyTextToPasteboard(text: string): boolean {
+  try {
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    pasteboard.getSystemPasteboard().setDataSync(data);
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
 /**
- * 应用状态中心（单例）：当前混音、定时、偏好、我的配方、Pro 状态、入睡记录。
- *
- * 偏好全部落在 Preferences（纯本地，卸载即清）；音频一律经 MixEngine，这里不直接碰 AudioRenderer。
- * 界面只读这里的 @Trace 字段，动作全部走这里的方法。
+ * 应用状态中心（单例）：当前混音、定时、小憩、偏好、我的配方、本机导入音频、Pro 状态、睡眠日记与陪伴统计。
  */
 @ObservedV2
 export class SleepStore {
@@ -117,7 +161,7 @@ export class SleepStore {
     productId: AppConstants.IAP_PRO_LIFETIME,
     title: '治愈睡眠 Pro',
     priceText: AppConstants.PRO_PRICE_TEXT,
-    description: '一次买断 · 40+ 助眠音 · 6 轨混音 · 全部呼吸模式'
+    description: '一次买断 · 40+ 助眠音 · 6 轨混音 · 自定义呼吸与床头钟'
   };
 
   private prefs: PrefsStore = new PrefsStore(AppConstants.PREFS_NAME);
@@ -126,6 +170,10 @@ export class SleepStore {
   private records: SleepRecord[] = [];
   private reminderId: number = 0;
   private sessionStartedAt: number = 0;
+  private sessionKind: 'sleep' | 'nap' = 'sleep';
+  private sessionRecipeId: string = '';
+  private sessionRecipeName: string = '';
+  private settingsUpdatedAt: number = 0;
   private previewTimer: number = -1;
   private previewRestore: PreviewRestore | null = null;
 
@@ -135,8 +183,12 @@ export class SleepStore {
   @Trace mix: MixTrack[] = [];
   /** 当前对应的配方 id；'' = 用户自己调过的混音 */
   @Trace currentRecipeId: string = DEFAULT_RECIPE_ID;
-  /** 0 = 整夜循环 */
+  /** 夜间助眠定时（分钟）；0 = 整夜循环 */
   @Trace timerMinutes: number = AppConstants.DEFAULT_TIMER_MINUTES;
+  /** 首页模式：night = 夜间助眠，nap = 午间小憩 */
+  @Trace homeMode: 'night' | 'nap' = 'night';
+  /** 午间小憩时长（分钟）：15 / 20 / 30 / 45 / 60 */
+  @Trace napMinutes: number = AppConstants.DEFAULT_NAP_MINUTES;
   @Trace tab: number = 0;
   @Trace showMixSheet: boolean = false;
   @Trace showProSheet: boolean = false;
@@ -145,30 +197,49 @@ export class SleepStore {
   @Trace previewSoundId: string = '';
   @Trace settings: SleepSettings = defaultSettings();
   @Trace recipes: SleepRecipe[] = [];
+  @Trace customSounds: CustomSoundMeta[] = [];
+  @Trace diaryEntries: SleepDiaryEntry[] = [];
+  @Trace autoRecords: SleepRecord[] = [];
   @Trace reminder: BedtimeReminder = defaultReminder();
-  @Trace stats: SleepStats = emptyStats();
-  /** 窗口断点：sm 手机 / md 折叠屏与竖屏平板 / lg 平板横屏与 2in1，由 EntryAbility 在窗口尺寸变化时写入 */
+  @Trace stats: SleepStats = emptyStatsSummary();
+  /** 窗口断点：sm 手机 / md 折叠屏与竖屏平板 / lg 平板横屏与 2in1 */
   @Trace breakpoint: string = 'sm';
-  /** 声音库当前分类（all / nature / night / indoor / noise / mine） */
+  /** 声音库当前分类（all / nature / night / indoor / noise / custom / mine） */
   @Trace libraryCategory: string = 'all';
-  /** 呼吸页当前模式：0 = 4-7-8，1 = 箱式放松 */
+  /** 呼吸页当前模式下标（0..5，5 = 自定义节拍） */
   @Trace breatheModeIndex: number = 0;
+  /** 呼吸页练习时长（分钟：1 / 3 / 5 / 10 / 15 / 20） */
+  @Trace breatheSessionMinutes: number = 5;
+  /** 自定义呼吸四段秒数（吸气 / 屏息 / 呼气 / 呼后屏息） */
+  @Trace customBreath: CustomBreathCadence = normalizeCustomBreathCadence(DEFAULT_CUSTOM_BREATH);
+  /** 桌面快捷方式触发自动开始 4-7-8 呼吸的递增序号 */
+  @Trace breatheAutoStartSeq: number = 0;
+  /** 今夜睡前放松清单状态（按 05:00 睡眠日自动翻篇） */
+  @Trace windDown: WindDownState = resolveWindDownState('', Date.now());
 
   // ------------------------------------------------------------ 初始化
 
-  /** EntryAbility.onCreate 里尽早调用：同步读偏好，首帧前 Pro 状态与混音就已就绪。 */
   init(context: common.UIAbilityContext): void {
     this.context = context;
     this.prefs.openSync(context);
     this.engine.attach(context);
-    // 隐私声明由平台隐私托管在应用启动前完成，应用内不再二次拦截。
     this.privacyAccepted = true;
     this.prefs.put(KEY_PRIVACY, true);
     this.isPro = ProLicense.isPro(this.prefs);
     this.timerMinutes = this.normalizeTimer(this.prefs.getNumber(KEY_TIMER, AppConstants.DEFAULT_TIMER_MINUTES));
+    this.napMinutes = this.normalizeNapTimer(this.prefs.getNumber(KEY_NAP_TIMER, AppConstants.DEFAULT_NAP_MINUTES));
     this.settings = SleepStore.parseSettings(this.prefs.getString(KEY_SETTINGS, ''));
+    this.settingsUpdatedAt = this.prefs.getNumber(KEY_SETTINGS_UPDATED_AT, 0);
+    this.customSounds = SleepStore.parseCustomSounds(this.prefs.getString(KEY_CUSTOM_SOUNDS, ''));
+    this.syncCustomCatalog();
     this.recipes = SleepStore.parseRecipes(this.prefs.getString(KEY_RECIPES, ''));
     this.records = SleepStore.parseRecords(this.prefs.getString(KEY_RECORDS, ''));
+    this.diaryEntries = SleepStore.parseDiary(this.prefs.getString(KEY_DIARY, ''));
+    this.windDown = resolveWindDownState(this.prefs.getString(KEY_WIND_DOWN, ''), Date.now());
+    this.breatheSessionMinutes = normalizeBreathSessionMinutes(this.prefs.getNumber(KEY_BREATHE_MINUTES, 5));
+    this.customBreath = SleepStore.parseCustomBreath(this.prefs.getString(KEY_BREATHE_CUSTOM, ''));
+    const savedMode = Math.round(this.prefs.getNumber(KEY_BREATHE_MODE, 0));
+    this.breatheModeIndex = (savedMode >= 0 && savedMode <= 5 && (this.isPro || savedMode <= 1)) ? savedMode : 0;
     this.reminder = SleepStore.parseReminder(this.prefs.getString(KEY_REMINDER, ''));
     this.reminderId = this.prefs.getNumber(KEY_REMINDER_ID, 0);
     const savedMix = SleepStore.parseTracks(this.prefs.getString(KEY_MIX, ''));
@@ -176,7 +247,6 @@ export class SleepStore {
       this.mix = savedMix;
       this.currentRecipeId = this.prefs.getString(KEY_RECIPE_ID, '');
     } else {
-      // 首次安装：直接给「雷雨夜」，点一下圆盘就能睡
       const fallback = SoundCatalog.recipe(DEFAULT_RECIPE_ID);
       this.mix = fallback ? copyTracks(fallback.tracks) : [];
       this.currentRecipeId = DEFAULT_RECIPE_ID;
@@ -184,7 +254,11 @@ export class SleepStore {
     this.engine.options = this.engineOptions();
     this.engine.events = {
       onTimerFinished: () => {
+        const finishedKind = this.sessionKind;
         this.closeSession();
+        if (finishedKind === 'nap' && this.settings.napWakeUp) {
+          this.triggerNapWakeUp();
+        }
       },
       onInterrupted: () => {
         this.closeSession();
@@ -197,7 +271,7 @@ export class SleepStore {
         ToastQueue.show(message);
       }
     };
-    this.stats = SleepStore.computeStats(this.records, Date.now());
+    this.rebuildStatsAndAutoList(Date.now());
     this.ready = true;
     this.syncEngine().then(() => this.refreshCard()).catch(() => {
     });
@@ -205,13 +279,45 @@ export class SleepStore {
       this.mix.length, `${this.isPro}`, this.timerMinutes);
   }
 
+  getPrefString(key: string, fallback: string): string {
+    return this.prefs.getString(key, fallback);
+  }
+
+  async putPrefString(key: string, value: string): Promise<void> {
+    this.prefs.put(key, value);
+    await this.prefs.flush().catch(() => {
+    });
+  }
+
   setBreakpoint(widthVp: number): void {
     this.breakpoint = widthVp >= 840 ? 'lg' : widthVp >= 600 ? 'md' : 'sm';
   }
 
-  /** 回到前台时刷新连续天数（跨零点后要重算）。 */
+  /** 回到前台时刷新连续天数与今夜放松清单（跨 05:00 睡眠日后重算）。 */
   refreshStats(): void {
-    this.stats = SleepStore.computeStats(this.records, Date.now());
+    const now = Date.now();
+    this.windDown = resolveWindDownState(this.prefs.getString(KEY_WIND_DOWN, ''), now);
+    this.rebuildStatsAndAutoList(now);
+    this.refreshCard();
+  }
+
+  private rebuildStatsAndAutoList(nowMs: number): void {
+    this.stats = computeCombinedStats(this.diaryEntries, this.records, nowMs);
+    const valid: SleepRecord[] = [];
+    for (let i = this.records.length - 1; i >= 0; i--) {
+      if (isValidAutoSleepSession(this.records[i])) {
+        valid.push(this.records[i]);
+      }
+    }
+    this.autoRecords = valid;
+  }
+
+  private syncCustomCatalog(): void {
+    const defs: SoundDef[] = [];
+    for (const meta of this.customSounds) {
+      defs.push(CustomSoundService.toSoundDef(meta));
+    }
+    SoundCatalog.setCustomSounds(defs);
   }
 
   // ------------------------------------------------------------ 界面读取
@@ -227,6 +333,14 @@ export class SleepStore {
       return null;
     }
     return SoundCatalog.recipe(this.currentRecipeId);
+  }
+
+  @Computed
+  get currentCustomRecipe(): SleepRecipe | null {
+    if (!this.currentRecipeId) {
+      return null;
+    }
+    return this.findRecipe(this.currentRecipeId);
   }
 
   @Computed
@@ -260,10 +374,12 @@ export class SleepStore {
 
   @Computed
   get trackViews(): TrackView[] {
+    // 访问 customSounds 以确保导入/删除后响应式刷新
+    const _customLen = this.customSounds.length;
     const views: TrackView[] = [];
     for (const track of this.mix) {
       const def = SoundCatalog.find(track.soundId);
-      if (def) {
+      if (def && _customLen >= 0) {
         const view: TrackView = { track: track, def: def };
         views.push(view);
       }
@@ -271,7 +387,6 @@ export class SleepStore {
     return views;
   }
 
-  /** 当前混音的小图标串，如「☔ 🌩️ 🔥」。 */
   @Computed
   get mixEmoji(): string {
     const parts: string[] = [];
@@ -293,19 +408,22 @@ export class SleepStore {
     return names.join(' + ');
   }
 
-  /** 首页圆盘上显示的剩余毫秒：没在倒计时时就是所选时长本身。 */
+  activeDurationMinutes(): number {
+    return this.homeMode === 'nap' ? this.napMinutes : this.timerMinutes;
+  }
+
+  /** 首页圆盘上显示的剩余毫秒：没在倒计时时就是当前模式所选时长本身。 */
   displayRemainingMs(): number {
     if (this.engine.isTimerActive) {
       return this.engine.remainingMs();
     }
-    return this.timerMinutes * 60000;
+    return this.activeDurationMinutes() * 60000;
   }
 
   timerText(minutes: number): string {
     return minutes > 0 ? `${minutes} 分钟` : '整夜';
   }
 
-  /** 某一轨的当前音量（0..1）；不在混音里返回 0。给逐轨的滑块行用，按 soundId 响应式取值。 */
   volumeOf(soundId: string): number {
     for (const track of this.mix) {
       if (track.soundId === soundId) {
@@ -324,8 +442,10 @@ export class SleepStore {
     return false;
   }
 
-  /** 顶栏问候：按时段。 */
   greeting(): string {
+    if (this.homeMode === 'nap') {
+      return '午间小憩';
+    }
     const hour = new Date().getHours();
     if (hour >= 18 || hour < 5) {
       return '晚安';
@@ -339,9 +459,57 @@ export class SleepStore {
     return '下午好';
   }
 
-  // ------------------------------------------------------------ 播放控制
+  // ------------------------------------------------------------ 夜间 / 小憩模式与播放控制
+
+  setHomeMode(mode: 'night' | 'nap'): void {
+    if (this.homeMode === mode) {
+      return;
+    }
+    this.engine.cancelWakeSequence();
+    this.homeMode = mode;
+    const mins = this.activeDurationMinutes();
+    if (this.engine.isPlaying) {
+      this.sessionKind = mode === 'nap' ? 'nap' : 'sleep';
+      const fadeSec = mode === 'nap' ? Math.min(30, this.settings.fadeSeconds) : this.settings.fadeSeconds;
+      this.engine.startTimer(mins * 60000, fadeSec * 1000);
+      this.engine.setNowPlaying(this.nowPlayingInfo());
+    } else {
+      this.engine.cancelTimer();
+    }
+  }
+
+  setNapMinutes(minutes: number): void {
+    this.napMinutes = this.normalizeNapTimer(minutes);
+    this.prefs.put(KEY_NAP_TIMER, this.napMinutes);
+    this.prefs.flush().catch(() => {
+    });
+    if (this.homeMode === 'nap') {
+      if (this.engine.isPlaying) {
+        const fadeSec = Math.min(30, this.settings.fadeSeconds);
+        this.engine.startTimer(this.napMinutes * 60000, fadeSec * 1000);
+        this.engine.setNowPlaying(this.nowPlayingInfo());
+      } else {
+        this.engine.cancelTimer();
+      }
+    }
+  }
+
+  private triggerNapWakeUp(): void {
+    this.engine.playWakeSequence(
+      [SoundCatalog.CUE_IN, SoundCatalog.CUE_HOLD, SoundCatalog.CUE_IN, SoundCatalog.CUE_DONE],
+      [0.22, 0.38, 0.58, 0.78],
+      1300
+    );
+    if (this.settings.breatheHaptics) {
+      vibrator.startVibration({ type: 'time', duration: 180 }, { id: 0, usage: 'alarm' })
+        .catch(() => {
+        });
+    }
+    ToastQueue.show('小憩结束，轻柔唤醒');
+  }
 
   async togglePlay(): Promise<void> {
+    this.engine.cancelWakeSequence();
     if (this.previewing) {
       this.endPreview();
       return;
@@ -354,6 +522,7 @@ export class SleepStore {
   }
 
   async play(): Promise<void> {
+    this.engine.cancelWakeSequence();
     if (this.mix.length === 0) {
       const fallback = SoundCatalog.recipe(DEFAULT_RECIPE_ID);
       if (fallback) {
@@ -367,51 +536,105 @@ export class SleepStore {
     if (this.previewing) {
       this.endPreview();
     }
-    const durationMs = this.timerMinutes * 60000;
-    // 从停止状态起播：倒计时从头开始；暂停后继续：沿用剩余时间
+    const mins = this.activeDurationMinutes();
+    const durationMs = mins * 60000;
+    const fadeSec = this.homeMode === 'nap' ? Math.min(30, this.settings.fadeSeconds) : this.settings.fadeSeconds;
     if (!this.engine.isTimerActive || this.engine.isTimerFinished) {
-      this.engine.startTimer(durationMs, this.settings.fadeSeconds * 1000);
+      this.engine.startTimer(durationMs, fadeSec * 1000);
     }
     this.engine.setNowPlaying(this.nowPlayingInfo());
     if (this.sessionStartedAt === 0) {
       this.sessionStartedAt = Date.now();
+      this.sessionKind = this.homeMode === 'nap' ? 'nap' : 'sleep';
+      this.sessionRecipeId = this.currentRecipeId;
+      this.sessionRecipeName = this.recipeLabel;
     }
     await this.engine.play();
   }
 
   async pause(): Promise<void> {
+    this.engine.cancelWakeSequence();
     this.closeSession();
     await this.engine.pause();
   }
 
-  /** 桌面卡片「一键入睡」：用当前配方直接开始。 */
+  /** 桌面卡片 / 快捷入口「一键入睡」：切回夜间助眠并用当前配方开始。 */
   async quickSleep(): Promise<void> {
     this.tab = 0;
+    this.setHomeMode('night');
     await this.play();
   }
 
-  /** 选定时。播放中切换立即生效，从新的总时长重新倒数。 */
+  /** 桌面快捷入口「午间小憩 20 分钟」：切换午间小憩、设定时长并立即起播。 */
+  async quickNap(minutes: number = 20): Promise<void> {
+    this.tab = 0;
+    this.setHomeMode('nap');
+    this.setNapMinutes(minutes);
+    await this.play();
+  }
+
+  /** 桌面快捷入口「4-7-8 助眠呼吸」：切换到呼吸页并自动开始 4-7-8 节律。 */
+  quickBreathe478(): void {
+    this.setBreatheModeIndex(0);
+    this.tab = 2;
+    this.breatheAutoStartSeq += 1;
+  }
+
+  /** 统一响应桌面卡片、桌面快捷方式（shortcuts）与就寝提醒意图。 */
+  applyLaunchIntent(intent: PendingLaunchIntent): void {
+    if (intent.recipeId.length > 0 || intent.code === LaunchIntent.SLEEP_RECIPE) {
+      this.playRecipeById(intent.recipeId);
+    } else if (intent.code === LaunchIntent.SLEEP_NOW) {
+      this.quickSleep().catch(() => {
+      });
+    } else if (intent.code === LaunchIntent.NAP_20) {
+      this.quickNap(20).catch(() => {
+      });
+    } else if (intent.code === LaunchIntent.BREATHE) {
+      this.quickBreathe478();
+    } else if (intent.code === LaunchIntent.BEDTIME) {
+      this.tab = 0;
+      this.setHomeMode('night');
+    }
+  }
+
+  /** 桌面 2×4 卡片点击指定配方起播。 */
+  playRecipeById(recipeId: string): void {
+    this.tab = 0;
+    this.homeMode = 'night';
+    const custom = this.findRecipe(recipeId);
+    if (custom) {
+      this.applyRecipe(custom, true);
+      return;
+    }
+    const builtin = SoundCatalog.recipe(recipeId);
+    if (builtin) {
+      this.applyRecipe(builtin, true);
+      return;
+    }
+    this.quickSleep().catch(() => {
+    });
+  }
+
+  /** 选夜间定时。播放中切换立即生效。 */
   setTimer(minutes: number): void {
     this.timerMinutes = this.normalizeTimer(minutes);
     this.prefs.put(KEY_TIMER, this.timerMinutes);
     this.prefs.flush().catch(() => {
     });
-    if (this.engine.isPlaying) {
-      this.engine.startTimer(this.timerMinutes * 60000, this.settings.fadeSeconds * 1000);
-      this.engine.setNowPlaying(this.nowPlayingInfo());
-    } else {
-      // 没在播：作废旧倒计时，下次起播按新时长计时
-      this.engine.cancelTimer();
+    if (this.homeMode === 'night') {
+      if (this.engine.isPlaying) {
+        this.engine.startTimer(this.timerMinutes * 60000, this.settings.fadeSeconds * 1000);
+        this.engine.setNowPlaying(this.nowPlayingInfo());
+      } else {
+        this.engine.cancelTimer();
+      }
     }
     this.refreshCard();
   }
 
-  // ------------------------------------------------------------ 混音编辑
+  // ------------------------------------------------------------ 混音与配方生命周期
 
-  /**
-   * 应用配方。正在播放时各轨平滑淡入淡出地切换；
-   * 免费用户点到含 Pro 声音的配方时先试听其中一轨，并弹出 Pro 预览。
-   */
   applyRecipe(recipe: SleepRecipe, autoplay: boolean): void {
     if (SoundCatalog.isRecipePro(recipe) && !this.isPro) {
       if (recipe.tracks.length > 0) {
@@ -423,11 +646,18 @@ export class SleepStore {
     if (this.previewing) {
       this.endPreview();
     }
+    if (typeof recipe.defaultTimerMinutes === 'number') {
+      this.timerMinutes = this.normalizeTimer(recipe.defaultTimerMinutes);
+      this.prefs.put(KEY_TIMER, this.timerMinutes);
+    }
     this.mix = copyTracks(recipe.tracks);
     this.currentRecipeId = recipe.id;
     this.persistMix();
     this.syncEngine().then(() => {
       if (this.engine.isPlaying) {
+        if (this.homeMode === 'night' && typeof recipe.defaultTimerMinutes === 'number') {
+          this.engine.startTimer(this.timerMinutes * 60000, this.settings.fadeSeconds * 1000);
+        }
         this.engine.setNowPlaying(this.nowPlayingInfo());
       } else if (autoplay) {
         this.play().catch(() => {
@@ -437,7 +667,6 @@ export class SleepStore {
     });
   }
 
-  /** 声音库里点一下：没加入就加入，已加入就移除。 */
   toggleSound(soundId: string): void {
     if (this.isSoundSelected(soundId)) {
       this.removeSound(soundId);
@@ -453,12 +682,12 @@ export class SleepStore {
       return;
     }
     if (this.mix.length >= this.maxTracks) {
-      // 已经是 Pro 的用户撞到硬上限：只提示，别再给他看购买页
       if (this.isPro) {
         ToastQueue.show(`最多同时混合 ${AppConstants.PRO_MAX_TRACKS} 轨，先移除一轨再添加`);
       } else {
         this.openProSheet(
-          `免费版最多同时混合 ${AppConstants.FREE_MAX_TRACKS} 轨，Pro 可混 ${AppConstants.PRO_MAX_TRACKS} 轨`);
+          `免费版最多同时混合 ${AppConstants.FREE_MAX_TRACKS} 轨，Pro 可混 ${AppConstants.PRO_MAX_TRACKS} 轨`
+        );
       }
       return;
     }
@@ -479,10 +708,6 @@ export class SleepStore {
     }
   }
 
-  /**
-   * 调某一轨音量。调过之后就不再是原配方，标题改成「我的混音」。
-   * persist=false 只更新内存与引擎（拖动滑块的过程中），松手时再落盘。
-   */
   setVolume(soundId: string, volume: number, persist: boolean = true): void {
     const v = clamp01(volume, AppConstants.DEFAULT_VOLUME);
     const next = copyTracks(this.mix);
@@ -499,7 +724,6 @@ export class SleepStore {
     }
   }
 
-  /** 混音抽屉里的「全部静音重置」。 */
   clearMix(): void {
     if (this.previewing) {
       this.endPreview();
@@ -514,7 +738,7 @@ export class SleepStore {
     });
   }
 
-  /** 把当前混音存为「我的配方」。免费版最多存 2 个。返回是否保存成功。 */
+  /** 把当前混音存为「我的配方」（记录当前默认定时）。 */
   saveCurrentAsRecipe(name: string): boolean {
     if (this.mix.length === 0) {
       ToastQueue.show('当前混音是空的');
@@ -530,33 +754,288 @@ export class SleepStore {
       emoji: this.trackViews.length > 0 ? this.trackViews[0].def.emoji : '🌙',
       tracks: copyTracks(this.mix),
       isBuiltIn: false,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      defaultTimerMinutes: this.timerMinutes
     };
     const next = this.recipes.slice();
     next.unshift(recipe);
     this.recipes = next;
     this.currentRecipeId = recipe.id;
     this.persistMix();
-    this.prefs.put(KEY_RECIPES, JSON.stringify(this.recipes));
-    this.prefs.flush().catch(() => {
-    });
+    this.persistRecipes();
+    return true;
+  }
+
+  /** 重命名或用当前混音更新已有自定义配方。 */
+  updateCustomRecipe(id: string, newName: string, overwriteWithCurrentMix: boolean): boolean {
+    const idx = this.recipes.findIndex((r: SleepRecipe) => r.id === id);
+    if (idx < 0) {
+      return false;
+    }
+    if (overwriteWithCurrentMix && this.mix.length === 0) {
+      ToastQueue.show('当前混音为空，无法覆盖配方');
+      return false;
+    }
+    const old = this.recipes[idx];
+    const trimmed = newName.trim() || old.name;
+    const updated: SleepRecipe = {
+      id: old.id,
+      name: trimmed.substring(0, 20),
+      emoji: overwriteWithCurrentMix && this.trackViews.length > 0 ? this.trackViews[0].def.emoji : old.emoji,
+      tracks: overwriteWithCurrentMix ? copyTracks(this.mix) : copyTracks(old.tracks),
+      isBuiltIn: false,
+      createdAt: old.createdAt,
+      defaultTimerMinutes: overwriteWithCurrentMix ? this.timerMinutes : old.defaultTimerMinutes
+    };
+    const next = this.recipes.slice();
+    next[idx] = updated;
+    this.recipes = next;
+    if (overwriteWithCurrentMix) {
+      this.currentRecipeId = updated.id;
+      this.persistMix();
+    }
+    this.persistRecipes();
+    this.refreshCard();
     return true;
   }
 
   deleteRecipe(id: string): void {
     this.recipes = this.recipes.filter((r: SleepRecipe) => r.id !== id);
-    this.prefs.put(KEY_RECIPES, JSON.stringify(this.recipes));
-    this.prefs.flush().catch(() => {
-    });
+    this.persistRecipes();
     if (this.currentRecipeId === id) {
       this.currentRecipeId = '';
       this.persistMix();
     }
+    this.refreshCard();
   }
 
-  // ------------------------------------------------------------ Pro
+  /** 复制配方分享口令 CSLP1:... 到系统剪贴板。传 null 表示复制当前混音。 */
+  copyRecipeShareCode(recipe: SleepRecipe | null): boolean {
+    const tracks = recipe ? recipe.tracks : this.mix;
+    if (tracks.length === 0) {
+      ToastQueue.show('当前没有可分享的音轨');
+      return false;
+    }
+    const name = recipe ? recipe.name : this.recipeLabel;
+    const emoji = recipe ? recipe.emoji : this.recipeEmoji;
+    const timer = recipe && typeof recipe.defaultTimerMinutes === 'number'
+      ? recipe.defaultTimerMinutes
+      : this.timerMinutes;
+    const code = encodeRecipeCode({
+      name: name,
+      emoji: emoji,
+      tracks: tracks,
+      defaultTimerMinutes: timer
+    });
+    const copied = copyTextToPasteboard(code);
+    if (copied) {
+      ToastQueue.show('配方口令已复制');
+    } else {
+      ToastQueue.show('复制失败，请稍后重试');
+    }
+    return copied;
+  }
 
-  /** 需要但未解锁 Pro：弹出半屏预览并返回 true（调用方应就此停下）。 */
+  /** 解析并导入 CSLP1:... 配方口令；成功时返回空串，失败返回错误原因。 */
+  importRecipeShareCode(rawText: string): string {
+    const res = decodeRecipeCode(rawText, SoundCatalog.allValidIds());
+    if (!res.ok || !res.data) {
+      return res.error || '口令解析失败';
+    }
+    if (!this.isPro && this.recipes.length >= AppConstants.FREE_MAX_RECIPES) {
+      this.openProSheet(`免费版最多保存 ${AppConstants.FREE_MAX_RECIPES} 个配方，Pro 不限数量`);
+      return '已达免费版配方数量上限';
+    }
+    const data = res.data;
+    const imported: SleepRecipe = {
+      id: Ids.newId(),
+      name: data.name,
+      emoji: data.emoji,
+      tracks: copyTracks(data.tracks),
+      isBuiltIn: false,
+      createdAt: Date.now(),
+      defaultTimerMinutes: data.defaultTimerMinutes
+    };
+    const next = this.recipes.slice();
+    next.unshift(imported);
+    this.recipes = next;
+    this.persistRecipes();
+    if (!SoundCatalog.isRecipePro(imported) || this.isPro) {
+      this.applyRecipe(imported, false);
+    }
+    this.refreshCard();
+    ToastQueue.show(`已导入配方「${imported.name}」`);
+    return '';
+  }
+
+  // ------------------------------------------------------------ 本机导入 WAV
+
+  async importLocalWav(): Promise<void> {
+    if (!this.context) {
+      return;
+    }
+    const outcome = await CustomSoundService.pickAndImport(this.context);
+    if (outcome.cancelled) {
+      return;
+    }
+    if (!outcome.ok || !outcome.meta) {
+      if (outcome.message) {
+        ToastQueue.show(outcome.message);
+      }
+      return;
+    }
+    const next = this.customSounds.slice();
+    next.unshift(outcome.meta);
+    this.customSounds = next;
+    this.syncCustomCatalog();
+    this.prefs.put(KEY_CUSTOM_SOUNDS, JSON.stringify(this.customSounds));
+    this.prefs.flush().catch(() => {
+    });
+    this.libraryCategory = 'custom';
+    ToastQueue.show(outcome.message);
+  }
+
+  deleteCustomSound(id: string): void {
+    const target = this.customSounds.find((c: CustomSoundMeta) => c.id === id);
+    if (!target) {
+      return;
+    }
+    if (this.isSoundSelected(id)) {
+      this.removeSound(id);
+    }
+    this.engine.evictCache(target.filePath);
+    CustomSoundService.removeFile(target.filePath);
+    this.customSounds = this.customSounds.filter((c: CustomSoundMeta) => c.id !== id);
+    this.syncCustomCatalog();
+    this.prefs.put(KEY_CUSTOM_SOUNDS, JSON.stringify(this.customSounds));
+    this.prefs.flush().catch(() => {
+    });
+    ToastQueue.show(`已移除「${target.name}」`);
+  }
+
+  // ------------------------------------------------------------ 睡眠日记与呼吸统计
+
+  recordBreathingSession(startedAt: number, endedAt: number): void {
+    if (endedAt - startedAt < MIN_BREATHE_SESSION_MS) {
+      return;
+    }
+    const rec: SleepRecord = {
+      startedAt: startedAt,
+      endedAt: endedAt,
+      kind: 'breathe',
+      recipeId: this.engine.isPlaying ? this.currentRecipeId : undefined,
+      recipeName: this.engine.isPlaying ? this.recipeLabel : undefined
+    };
+    this.records.push(rec);
+    if (this.records.length > AppConstants.MAX_RECORDS) {
+      this.records = this.records.slice(this.records.length - AppConstants.MAX_RECORDS);
+    }
+    this.persistRecords();
+    this.rebuildStatsAndAutoList(endedAt);
+    this.refreshCard();
+  }
+
+  saveDiaryEntry(draft: Partial<SleepDiaryEntry>): boolean {
+    const now = Date.now();
+    const id = typeof draft.id === 'string' && draft.id ? draft.id : Ids.newId();
+    const existing = this.diaryEntries.find((e: SleepDiaryEntry) => e.id === id);
+    const normalized = normalizeDiaryEntry({
+      id: id,
+      sleepDate: draft.sleepDate,
+      bedtime: draft.bedtime,
+      wakeTime: draft.wakeTime,
+      quality: draft.quality,
+      wakeState: draft.wakeState,
+      tags: draft.tags,
+      note: draft.note,
+      recipeName: draft.recipeName !== undefined ? draft.recipeName : (existing ? existing.recipeName : this.recipeLabel),
+      createdAt: existing ? existing.createdAt : now,
+      updatedAt: now
+    });
+    if (!normalized) {
+      return false;
+    }
+    const filtered = this.diaryEntries.filter((e: SleepDiaryEntry) => e.id !== id);
+    const merged = mergeDiaryEntries(filtered, [normalized]);
+    this.diaryEntries = merged.slice(0, AppConstants.MAX_DIARY_ENTRIES);
+    this.persistDiary();
+    this.rebuildStatsAndAutoList(now);
+    this.refreshCard();
+    return true;
+  }
+
+  deleteDiaryEntry(id: string): void {
+    this.diaryEntries = this.diaryEntries.filter((e: SleepDiaryEntry) => e.id !== id);
+    this.persistDiary();
+    this.rebuildStatsAndAutoList(Date.now());
+    this.refreshCard();
+  }
+
+  deleteAutoRecord(startedAt: number): void {
+    this.records = this.records.filter((r: SleepRecord) => r.startedAt !== startedAt);
+    this.persistRecords();
+    this.rebuildStatsAndAutoList(Date.now());
+    this.refreshCard();
+  }
+
+  async exportDiaryMarkdown(): Promise<boolean> {
+    if (!this.context) {
+      return false;
+    }
+    const md = formatSleepDiaryMarkdown(this.diaryEntries, this.records, this.stats, Date.now());
+    return BackupService.exportMarkdownTo(this.context, md);
+  }
+
+  async exportDiaryCsv(): Promise<boolean> {
+    if (!this.context) {
+      return false;
+    }
+    const csv = formatSleepDiaryCsv(this.diaryEntries, this.records);
+    return BackupService.exportCsvTo(this.context, csv);
+  }
+
+  toggleWindDown(itemId: string): void {
+    this.windDown = toggleWindDownItem(this.windDown, itemId, Date.now());
+    this.prefs.put(KEY_WIND_DOWN, JSON.stringify(this.windDown));
+    this.prefs.flush().catch(() => {
+    });
+  }
+
+  isWindDownDone(itemId: string): boolean {
+    return this.windDown.completedIds.indexOf(itemId) >= 0;
+  }
+
+  setBreatheModeIndex(index: number): void {
+    const clamped = Math.max(0, Math.min(5, Math.round(index)));
+    this.breatheModeIndex = clamped;
+    this.prefs.put(KEY_BREATHE_MODE, clamped);
+    this.prefs.flush().catch(() => {
+    });
+  }
+
+  setBreatheSessionMinutes(minutes: number): void {
+    const norm = normalizeBreathSessionMinutes(minutes);
+    this.breatheSessionMinutes = norm;
+    this.prefs.put(KEY_BREATHE_MINUTES, norm);
+    this.prefs.flush().catch(() => {
+    });
+  }
+
+  setCustomBreathCadence(patch: Partial<CustomBreathCadence>): void {
+    const merged: Partial<CustomBreathCadence> = {
+      inhaleSec: patch.inhaleSec !== undefined ? patch.inhaleSec : this.customBreath.inhaleSec,
+      holdInSec: patch.holdInSec !== undefined ? patch.holdInSec : this.customBreath.holdInSec,
+      exhaleSec: patch.exhaleSec !== undefined ? patch.exhaleSec : this.customBreath.exhaleSec,
+      holdOutSec: patch.holdOutSec !== undefined ? patch.holdOutSec : this.customBreath.holdOutSec
+    };
+    this.customBreath = normalizeCustomBreathCadence(merged);
+    this.prefs.put(KEY_BREATHE_CUSTOM, JSON.stringify(this.customBreath));
+    this.prefs.flush().catch(() => {
+    });
+  }
+
+  // ------------------------------------------------------------ Pro 与内购
+
   requirePro(reason: string): boolean {
     if (this.isPro) {
       return false;
@@ -570,35 +1049,55 @@ export class SleepStore {
     this.showProSheet = true;
   }
 
-  async buyPro(context: common.UIAbilityContext): Promise<string> {
+  async buyProAction(context: common.UIAbilityContext): Promise<IapActionResult> {
     const result: IapActionResult = await IapService.purchase(context, SleepStore.PRODUCT);
     if (result.success) {
-      this.grantPro();
+      this.grantPro(true);
     }
+    return result;
+  }
+
+  async buyPro(context: common.UIAbilityContext): Promise<string> {
+    const result = await this.buyProAction(context);
     return result.message;
   }
 
   async restorePro(context: common.UIAbilityContext): Promise<string> {
     const result: IapActionResult = await IapService.restorePurchases(context, [SleepStore.PRODUCT]);
     if (result.success) {
-      this.grantPro();
+      this.grantPro(true);
     }
     return result.message;
   }
 
-  private grantPro(): void {
+  /** 进入购买页时静默检查账号下是否已有历史买断权益。 */
+  async silentRestorePro(context: common.UIAbilityContext): Promise<boolean> {
+    if (this.isPro || !IapService.isSupported()) {
+      return this.isPro;
+    }
+    const result = await IapService.restorePurchases(context, [SleepStore.PRODUCT]);
+    if (result.success) {
+      this.grantPro(false);
+      return true;
+    }
+    return false;
+  }
+
+  private grantPro(toast: boolean): void {
     ProLicense.grant(this.prefs, SleepStore.PRODUCT.productId);
     this.isPro = true;
     this.showProSheet = false;
     if (this.previewing) {
       this.endPreview();
     }
-    ToastQueue.show('已解锁 Pro，晚安');
+    this.refreshCard();
+    if (toast) {
+      ToastQueue.show('已解锁 Pro，晚安');
+    }
   }
 
   // ------------------------------------------------------------ Pro 声音试听
 
-  /** 单独试听一个 Pro 声音 15 秒，结束时自动还原之前的混音与播放状态。 */
   startPreview(soundId: string): void {
     const def = SoundCatalog.find(soundId);
     if (!def) {
@@ -616,7 +1115,7 @@ export class SleepStore {
     }
     this.previewing = true;
     this.previewSoundId = soundId;
-    const spec: MixTrackSpec = { id: def.id, path: def.file, volume: 0.8, preGain: def.preGain };
+    const spec: MixTrackSpec = { id: def.id, path: def.file, volume: 0.8, preGain: def.preGain, transient: false };
     this.engine.startTimer(AppConstants.PREVIEW_MS, 2000);
     this.engine.setNowPlaying({
       title: `试听 · ${def.name}`,
@@ -632,7 +1131,6 @@ export class SleepStore {
     this.previewTimer = setTimeout(() => this.endPreview(), AppConstants.PREVIEW_MS + 600);
   }
 
-  /** 结束试听：把混音换回来；试听前正在播放的话继续播放。 */
   endPreview(): void {
     if (!this.previewing) {
       return;
@@ -660,7 +1158,6 @@ export class SleepStore {
       clearTimeout(this.previewTimer);
       this.previewTimer = -1;
     }
-    // 试听的 15 秒定时不是用户的睡前定时，直接作废
     this.engine.cancelTimer();
     this.engine.pause().catch(() => {
     });
@@ -671,11 +1168,15 @@ export class SleepStore {
   setFadeSeconds(seconds: number): void {
     const s = this.settings;
     this.settings = {
-      fadeSeconds: seconds, pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
-      breatheHaptics: s.breatheHaptics, breatheTone: s.breatheTone, reduceMotion: s.reduceMotion
+      fadeSeconds: seconds,
+      pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
+      breatheHaptics: s.breatheHaptics,
+      breatheTone: s.breatheTone,
+      reduceMotion: s.reduceMotion,
+      smartStageFade: s.smartStageFade,
+      napWakeUp: s.napWakeUp
     };
     this.persistSettings();
-    // 正在播放：当前这次定时按新的渐弱时长重排，剩余时间不变
     if (this.engine.isPlaying && this.engine.isTimerActive && !this.engine.isTimerFinished) {
       const remaining = this.engine.remainingMs();
       if (remaining > 0) {
@@ -687,8 +1188,13 @@ export class SleepStore {
   setPauseOnHeadsetDisconnect(value: boolean): void {
     const s = this.settings;
     this.settings = {
-      fadeSeconds: s.fadeSeconds, pauseOnHeadsetDisconnect: value,
-      breatheHaptics: s.breatheHaptics, breatheTone: s.breatheTone, reduceMotion: s.reduceMotion
+      fadeSeconds: s.fadeSeconds,
+      pauseOnHeadsetDisconnect: value,
+      breatheHaptics: s.breatheHaptics,
+      breatheTone: s.breatheTone,
+      reduceMotion: s.reduceMotion,
+      smartStageFade: s.smartStageFade,
+      napWakeUp: s.napWakeUp
     };
     this.persistSettings();
     this.engine.options = this.engineOptions();
@@ -697,8 +1203,13 @@ export class SleepStore {
   setBreatheHaptics(value: boolean): void {
     const s = this.settings;
     this.settings = {
-      fadeSeconds: s.fadeSeconds, pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
-      breatheHaptics: value, breatheTone: s.breatheTone, reduceMotion: s.reduceMotion
+      fadeSeconds: s.fadeSeconds,
+      pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
+      breatheHaptics: value,
+      breatheTone: s.breatheTone,
+      reduceMotion: s.reduceMotion,
+      smartStageFade: s.smartStageFade,
+      napWakeUp: s.napWakeUp
     };
     this.persistSettings();
   }
@@ -706,8 +1217,13 @@ export class SleepStore {
   setBreatheTone(value: boolean): void {
     const s = this.settings;
     this.settings = {
-      fadeSeconds: s.fadeSeconds, pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
-      breatheHaptics: s.breatheHaptics, breatheTone: value, reduceMotion: s.reduceMotion
+      fadeSeconds: s.fadeSeconds,
+      pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
+      breatheHaptics: s.breatheHaptics,
+      breatheTone: value,
+      reduceMotion: s.reduceMotion,
+      smartStageFade: s.smartStageFade,
+      napWakeUp: s.napWakeUp
     };
     this.persistSettings();
   }
@@ -715,16 +1231,46 @@ export class SleepStore {
   setReduceMotion(value: boolean): void {
     const s = this.settings;
     this.settings = {
-      fadeSeconds: s.fadeSeconds, pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
-      breatheHaptics: s.breatheHaptics, breatheTone: s.breatheTone, reduceMotion: value
+      fadeSeconds: s.fadeSeconds,
+      pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
+      breatheHaptics: s.breatheHaptics,
+      breatheTone: s.breatheTone,
+      reduceMotion: value,
+      smartStageFade: s.smartStageFade,
+      napWakeUp: s.napWakeUp
     };
     this.persistSettings();
   }
 
-  /**
-   * 就寝提醒：开启时先申请通知授权，再登记系统代理提醒。
-   * 返回一句结果说明；任何一步失败都会把开关拨回去。
-   */
+  setSmartStageFade(value: boolean): void {
+    const s = this.settings;
+    this.settings = {
+      fadeSeconds: s.fadeSeconds,
+      pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
+      breatheHaptics: s.breatheHaptics,
+      breatheTone: s.breatheTone,
+      reduceMotion: s.reduceMotion,
+      smartStageFade: value,
+      napWakeUp: s.napWakeUp
+    };
+    this.persistSettings();
+    this.engine.options = this.engineOptions();
+  }
+
+  setNapWakeUp(value: boolean): void {
+    const s = this.settings;
+    this.settings = {
+      fadeSeconds: s.fadeSeconds,
+      pauseOnHeadsetDisconnect: s.pauseOnHeadsetDisconnect,
+      breatheHaptics: s.breatheHaptics,
+      breatheTone: s.breatheTone,
+      reduceMotion: s.reduceMotion,
+      smartStageFade: s.smartStageFade,
+      napWakeUp: value
+    };
+    this.persistSettings();
+  }
+
   async setBedtimeReminder(enabled: boolean, hour: number, minute: number): Promise<string> {
     const h = Math.max(0, Math.min(23, hour));
     const m = Math.max(0, Math.min(59, minute));
@@ -736,6 +1282,7 @@ export class SleepStore {
         this.prefs.put(KEY_REMINDER_ID, 0);
       }
       await this.saveReminder(false, h, m);
+      this.refreshCard();
       return enabled ? '暂不可用' : '已关闭就寝提醒';
     }
     if (!(await ReminderService.requestEnable(context))) {
@@ -750,6 +1297,7 @@ export class SleepStore {
       return '提醒登记失败，请稍后重试';
     }
     await this.saveReminder(true, h, m);
+    this.refreshCard();
     return `每晚 ${hhmm(h, m)} 提醒你准备入睡`;
   }
 
@@ -761,10 +1309,17 @@ export class SleepStore {
     });
   }
 
-  // ------------------------------------------------------------ 备份
+  // ------------------------------------------------------------ 备份与 WebDAV 合并
 
   buildBackup(): BackupPayload {
-    return BackupService.buildPayload(this.recipes, this.settings, this.mix, this.timerMinutes);
+    return BackupService.buildPayload(
+      this.recipes,
+      this.settings,
+      this.mix,
+      this.timerMinutes,
+      this.diaryEntries,
+      this.records
+    );
   }
 
   async exportBackup(): Promise<boolean> {
@@ -781,7 +1336,6 @@ export class SleepStore {
     return BackupService.pickAndParse(this.context);
   }
 
-  /** merge = 保留现有配方并追加；overwrite = 整体替换（配方、偏好、当前混音、定时）。 */
   applyBackup(preview: BackupPreview, overwrite: boolean): void {
     const payload = preview.payload;
     if (overwrite) {
@@ -791,31 +1345,129 @@ export class SleepStore {
       this.timerMinutes = this.normalizeTimer(payload.timerMinutes);
       this.prefs.put(KEY_TIMER, this.timerMinutes);
       this.persistSettings();
+      if (payload.diaryEntries) {
+        this.diaryEntries = payload.diaryEntries.slice(0, AppConstants.MAX_DIARY_ENTRIES);
+        this.persistDiary();
+      }
+      if (payload.records) {
+        this.records = payload.records.slice(-AppConstants.MAX_RECORDS);
+        this.persistRecords();
+      }
       this.setMix(copyTracks(payload.mix), '');
       this.engine.cancelTimer();
     } else {
-      const merged = this.recipes.slice();
-      for (const r of payload.recipes) {
-        if (!this.findRecipe(r.id)) {
-          merged.push(r);
+      this.mergeRemoteBackup(payload);
+      return;
+    }
+    this.persistRecipes();
+    this.rebuildStatsAndAutoList(Date.now());
+    this.refreshCard();
+  }
+
+  /** 智能合并云端/备份数据（配方去重合并、睡眠日记按 updatedAt 合并、会话去重）。 */
+  mergeRemoteBackup(payload: BackupPayload): string {
+    let addedRecipes = 0;
+    const mergedRecipes = this.recipes.slice();
+    for (const r of payload.recipes) {
+      const validTracks = r.tracks.filter((t: MixTrack) => SoundCatalog.find(t.soundId) !== null);
+      if (validTracks.length === 0) {
+        continue;
+      }
+      if (!this.findRecipe(r.id)) {
+        mergedRecipes.push({
+          id: r.id,
+          name: r.name,
+          emoji: r.emoji,
+          tracks: copyTracks(validTracks),
+          isBuiltIn: false,
+          createdAt: r.createdAt,
+          defaultTimerMinutes: r.defaultTimerMinutes
+        });
+        addedRecipes += 1;
+      }
+    }
+    this.recipes = mergedRecipes;
+    this.persistRecipes();
+
+    const beforeDiary = this.diaryEntries.length;
+    if (payload.diaryEntries && payload.diaryEntries.length > 0) {
+      this.diaryEntries = mergeDiaryEntries(this.diaryEntries, payload.diaryEntries)
+        .slice(0, AppConstants.MAX_DIARY_ENTRIES);
+      this.persistDiary();
+    }
+    const addedDiary = Math.max(0, this.diaryEntries.length - beforeDiary);
+
+    if (payload.records && payload.records.length > 0) {
+      const seenStart = new Set<number>();
+      for (const rec of this.records) {
+        seenStart.add(rec.startedAt);
+      }
+      for (const rec of payload.records) {
+        if (!seenStart.has(rec.startedAt)) {
+          seenStart.add(rec.startedAt);
+          this.records.push(rec);
         }
       }
-      this.recipes = merged;
+      this.records.sort((a: SleepRecord, b: SleepRecord) => a.startedAt - b.startedAt);
+      if (this.records.length > AppConstants.MAX_RECORDS) {
+        this.records = this.records.slice(this.records.length - AppConstants.MAX_RECORDS);
+      }
+      this.persistRecords();
     }
-    this.prefs.put(KEY_RECIPES, JSON.stringify(this.recipes));
-    this.prefs.flush().catch(() => {
-    });
+
+    if (payload.exportedAt > this.settingsUpdatedAt && payload.settings) {
+      this.settings = payload.settings;
+      this.engine.options = this.engineOptions();
+      this.persistSettings();
+    }
+
+    this.rebuildStatsAndAutoList(Date.now());
     this.refreshCard();
+    return `配方 ${this.recipes.length} 个 · 日记 ${this.diaryEntries.length} 晚` +
+      (addedRecipes + addedDiary > 0 ? `，新增 ${addedRecipes + addedDiary} 项` : '');
   }
 
   // ------------------------------------------------------------ 桌面卡片
 
+  private buildCardSlots(): CardRecipeSlot[] {
+    const slots: CardRecipeSlot[] = [];
+    for (const r of this.recipes) {
+      if (slots.length >= 3) {
+        break;
+      }
+      if (!this.isPro && SoundCatalog.isRecipePro(r)) {
+        continue;
+      }
+      slots.push({ id: r.id, name: r.name, emoji: r.emoji });
+    }
+    const defaults: string[] = ['storm_night', 'seaside', 'winter_fire'];
+    for (const bid of defaults) {
+      if (slots.length >= 3) {
+        break;
+      }
+      if (slots.some((s: CardRecipeSlot) => s.id === bid)) {
+        continue;
+      }
+      const b = SoundCatalog.recipe(bid);
+      if (b) {
+        slots.push({ id: b.id, name: b.name, emoji: b.emoji });
+      }
+    }
+    return slots;
+  }
+
   cardSnapshot(): CardSnapshot {
+    const bedtimeText = this.reminder.enabled
+      ? `就寝目标 ${hhmm(this.reminder.hour, this.reminder.minute)}`
+      : `${this.timerText(this.timerMinutes)}渐弱`;
     const snapshot: CardSnapshot = {
       hasRecipe: this.mix.length > 0,
       name: this.recipeLabel,
       emoji: this.recipeEmoji,
-      timerText: `${this.timerText(this.timerMinutes)}渐弱`
+      timerText: `${this.timerText(this.timerMinutes)}渐弱`,
+      streak: this.stats.streak,
+      bedtimeText: bedtimeText,
+      slots: this.buildCardSlots()
     };
     return snapshot;
   }
@@ -832,11 +1484,12 @@ export class SleepStore {
     return {
       pauseOnHeadsetDisconnect: this.settings.pauseOnHeadsetDisconnect,
       transportFadeInMs: 600,
-      transportFadeOutMs: 350
+      transportFadeOutMs: 350,
+      smartStageFade: this.settings.smartStageFade
     };
   }
 
-  private findRecipe(id: string): SleepRecipe | null {
+  findRecipe(id: string): SleepRecipe | null {
     for (const r of this.recipes) {
       if (r.id === id) {
         return r;
@@ -845,7 +1498,6 @@ export class SleepStore {
     return null;
   }
 
-  /** 0 = 整夜；其余只接受快捷档位里的值。 */
   private normalizeTimer(minutes: number): number {
     if (minutes === 0) {
       return 0;
@@ -858,17 +1510,27 @@ export class SleepStore {
     return AppConstants.DEFAULT_TIMER_MINUTES;
   }
 
+  private normalizeNapTimer(minutes: number): number {
+    for (const option of AppConstants.NAP_MINUTES) {
+      if (option === minutes) {
+        return minutes;
+      }
+    }
+    return AppConstants.DEFAULT_NAP_MINUTES;
+  }
+
   private nowPlayingInfo(): NowPlayingInfo {
+    const mins = this.activeDurationMinutes();
+    const modePrefix = this.homeMode === 'nap' ? '小憩 · ' : '';
     const info: NowPlayingInfo = {
-      title: this.recipeLabel,
-      subtitle: `${this.mix.length} 轨混音 · ${this.timerText(this.timerMinutes)}`,
+      title: `${modePrefix}${this.recipeLabel}`,
+      subtitle: `${this.mix.length} 轨混音 · ${this.timerText(mins)}`,
       assetId: this.currentRecipeId || 'custom',
-      durationMs: this.timerMinutes * 60000
+      durationMs: mins * 60000
     };
     return info;
   }
 
-  /** 换混音的统一入口：落库 + 同步引擎 + 刷新锁屏标题。 */
   private setMix(tracks: MixTrack[], recipeId: string): void {
     if (this.previewing) {
       this.endPreview();
@@ -889,28 +1551,46 @@ export class SleepStore {
     for (const track of this.mix) {
       const def = SoundCatalog.find(track.soundId);
       if (def) {
-        specs.push({ id: def.id, path: def.file, volume: track.volume, preGain: def.preGain });
+        specs.push({
+          id: def.id,
+          path: def.file,
+          volume: track.volume,
+          preGain: def.preGain,
+          transient: SoundCatalog.isTransient(def.id)
+        });
       }
     }
     return this.engine.setTracks(specs);
   }
 
-  /** 一次陪伴结束：记一笔，供「睡眠记录」统计。 */
+  /** 一次陪伴结束：仅当时长 >= 3 分钟时记入正式睡眠会话，滤除误触短播。 */
   private closeSession(): void {
     if (this.sessionStartedAt <= 0) {
       return;
     }
+    const startedAt = this.sessionStartedAt;
+    const kind = this.sessionKind;
+    const recipeId = this.sessionRecipeId;
+    const recipeName = this.sessionRecipeName;
+    this.sessionStartedAt = 0;
     const endedAt = Date.now();
-    this.records.push({ startedAt: this.sessionStartedAt, endedAt: endedAt });
-    // 只留最近 400 次，够统计又不让偏好文件无限长大
+    const rec: SleepRecord = {
+      startedAt: startedAt,
+      endedAt: endedAt,
+      recipeId: recipeId || undefined,
+      recipeName: recipeName || undefined,
+      kind: kind
+    };
+    if (!isValidAutoSleepSession(rec)) {
+      return;
+    }
+    this.records.push(rec);
     if (this.records.length > AppConstants.MAX_RECORDS) {
       this.records = this.records.slice(this.records.length - AppConstants.MAX_RECORDS);
     }
-    this.sessionStartedAt = 0;
-    this.prefs.put(KEY_RECORDS, JSON.stringify(this.records));
-    this.prefs.flush().catch(() => {
-    });
-    this.stats = SleepStore.computeStats(this.records, endedAt);
+    this.persistRecords();
+    this.rebuildStatsAndAutoList(endedAt);
+    this.refreshCard();
   }
 
   private persistMix(): void {
@@ -921,10 +1601,57 @@ export class SleepStore {
     this.refreshCard();
   }
 
-  private persistSettings(): void {
-    this.prefs.put(KEY_SETTINGS, JSON.stringify(this.settings));
+  private persistRecipes(): void {
+    this.prefs.put(KEY_RECIPES, JSON.stringify(this.recipes));
     this.prefs.flush().catch(() => {
     });
+  }
+
+  private persistRecords(): void {
+    this.prefs.put(KEY_RECORDS, JSON.stringify(this.records));
+    this.prefs.flush().catch(() => {
+    });
+  }
+
+  private persistDiary(): void {
+    this.prefs.put(KEY_DIARY, JSON.stringify(this.diaryEntries));
+    this.prefs.flush().catch(() => {
+    });
+  }
+
+  private persistSettings(): void {
+    this.settingsUpdatedAt = Date.now();
+    this.prefs.put(KEY_SETTINGS, JSON.stringify(this.settings));
+    this.prefs.put(KEY_SETTINGS_UPDATED_AT, this.settingsUpdatedAt);
+    this.prefs.flush().catch(() => {
+    });
+  }
+
+  private static parseCustomSounds(raw: string): CustomSoundMeta[] {
+    const out: CustomSoundMeta[] = [];
+    if (!raw) {
+      return out;
+    }
+    try {
+      const arr = JSON.parse(raw) as CustomSoundMeta[];
+      if (!Array.isArray(arr)) {
+        return out;
+      }
+      for (const item of arr) {
+        if (item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.filePath === 'string') {
+          out.push({
+            id: item.id,
+            name: item.name,
+            filePath: item.filePath,
+            durationSec: typeof item.durationSec === 'number' ? item.durationSec : 10,
+            createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now()
+          });
+        }
+      }
+    } catch (_e) {
+      // ignore
+    }
+    return out;
   }
 
   private static parseTracks(raw: string): MixTrack[] {
@@ -943,7 +1670,7 @@ export class SleepStore {
         }
       }
     } catch (_e) {
-      // 偏好损坏按空处理
+      // ignore
     }
     return out;
   }
@@ -953,7 +1680,7 @@ export class SleepStore {
       return defaultSettings();
     }
     try {
-      const parsed = JSON.parse(raw) as SleepSettings;
+      const parsed = JSON.parse(raw) as Partial<SleepSettings>;
       if (!parsed || typeof parsed.fadeSeconds !== 'number') {
         return defaultSettings();
       }
@@ -962,7 +1689,9 @@ export class SleepStore {
         pauseOnHeadsetDisconnect: parsed.pauseOnHeadsetDisconnect !== false,
         breatheHaptics: parsed.breatheHaptics !== false,
         breatheTone: parsed.breatheTone !== false,
-        reduceMotion: parsed.reduceMotion === true
+        reduceMotion: parsed.reduceMotion === true,
+        smartStageFade: parsed.smartStageFade === true,
+        napWakeUp: parsed.napWakeUp !== false
       };
       return settings;
     } catch (_e) {
@@ -990,9 +1719,20 @@ export class SleepStore {
             tracks.push({ soundId: t.soundId, volume: clamp01(t.volume, AppConstants.DEFAULT_VOLUME) });
           }
         }
+        if (tracks.length === 0) {
+          continue;
+        }
+        const defTimer = typeof r.defaultTimerMinutes === 'number' && r.defaultTimerMinutes >= 0
+          ? Math.round(r.defaultTimerMinutes)
+          : undefined;
         out.push({
-          id: r.id, name: r.name, emoji: typeof r.emoji === 'string' ? r.emoji : '🌙',
-          tracks: tracks, isBuiltIn: false, createdAt: typeof r.createdAt === 'number' ? r.createdAt : Date.now()
+          id: r.id,
+          name: r.name,
+          emoji: typeof r.emoji === 'string' ? r.emoji : '🌙',
+          tracks: tracks,
+          isBuiltIn: false,
+          createdAt: typeof r.createdAt === 'number' ? r.createdAt : Date.now(),
+          defaultTimerMinutes: defTimer
         });
       }
       return out;
@@ -1013,13 +1753,41 @@ export class SleepStore {
       }
       for (const r of arr) {
         if (r && typeof r.startedAt === 'number' && typeof r.endedAt === 'number' && r.endedAt > r.startedAt) {
-          out.push({ startedAt: r.startedAt, endedAt: r.endedAt });
+          out.push({
+            startedAt: r.startedAt,
+            endedAt: r.endedAt,
+            recipeId: typeof r.recipeId === 'string' ? r.recipeId : undefined,
+            recipeName: typeof r.recipeName === 'string' ? r.recipeName : undefined,
+            kind: r.kind === 'nap' || r.kind === 'breathe' ? r.kind : 'sleep'
+          });
         }
       }
     } catch (_e) {
-      // 偏好损坏按空处理
+      // ignore
     }
     return out;
+  }
+
+  private static parseDiary(raw: string): SleepDiaryEntry[] {
+    const out: SleepDiaryEntry[] = [];
+    if (!raw) {
+      return out;
+    }
+    try {
+      const arr = JSON.parse(raw) as Partial<SleepDiaryEntry>[];
+      if (!Array.isArray(arr)) {
+        return out;
+      }
+      for (const item of arr) {
+        const norm = normalizeDiaryEntry(item);
+        if (norm) {
+          out.push(norm);
+        }
+      }
+      return mergeDiaryEntries([], out);
+    } catch (_e) {
+      return [];
+    }
   }
 
   private static parseReminder(raw: string): BedtimeReminder {
@@ -1037,47 +1805,20 @@ export class SleepStore {
         return reminder;
       }
     } catch (_e) {
-      // 偏好损坏按默认处理
+      // ignore
     }
     return defaultReminder();
   }
 
-  /** 陪伴统计：夜晚数按日期去重；连续天数允许「今天还没睡」时从昨天起算。 */
-  private static computeStats(records: SleepRecord[], now: number): SleepStats {
-    const days = new Set<string>();
-    let totalMs = 0;
-    for (const r of records) {
-      days.add(dayKey(r.startedAt));
-      totalMs += Math.min(r.endedAt - r.startedAt, 14 * 3600 * 1000);
+  private static parseCustomBreath(raw: string): CustomBreathCadence {
+    if (!raw) {
+      return normalizeCustomBreathCadence(DEFAULT_CUSTOM_BREATH);
     }
-    if (records.length === 0 || days.size === 0) {
-      return emptyStats();
+    try {
+      const parsed = JSON.parse(raw) as Partial<CustomBreathCadence>;
+      return normalizeCustomBreathCadence(parsed);
+    } catch (_e) {
+      return normalizeCustomBreathCadence(DEFAULT_CUSTOM_BREATH);
     }
-    const nowDate = new Date(now);
-    const monday = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    const weekStart = dayKey(monday.getTime());
-    let thisWeek = 0;
-    for (const key of days) {
-      if (key >= weekStart) {
-        thisWeek += 1;
-      }
-    }
-    const cursor = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-    if (!days.has(dayKey(cursor.getTime()))) {
-      cursor.setDate(cursor.getDate() - 1);
-    }
-    let streak = 0;
-    while (days.has(dayKey(cursor.getTime())) && streak < 3660) {
-      streak += 1;
-      cursor.setDate(cursor.getDate() - 1);
-    }
-    const stats: SleepStats = {
-      nights: days.size,
-      streak: streak,
-      avgMinutes: Math.round(totalMs / records.length / 60000),
-      thisWeek: thisWeek
-    };
-    return stats;
   }
 }

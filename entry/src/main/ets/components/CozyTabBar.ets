@@ -43,6 +43,7 @@ export struct CozySideRail {
       this.item(0, $r('sys.symbol.moon_fill'), '入睡')
       this.item(1, $r('sys.symbol.waveform'), '声音库')
       this.item(2, $r('sys.symbol.wind'), '呼吸')
+      this.item(3, $r('sys.symbol.calendar'), '记录')
       Blank()
     }
     .width(88)

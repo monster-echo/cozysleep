@@ -20,12 +20,13 @@ export struct SheetHeader {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.rightLabel) {
         Button(this.rightLabel)
-          .height(32)
+          .height(44)
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.accent_text'))
           .backgroundColor($r('app.color.accent_soft'))
-          .borderRadius(16)
+          .borderRadius(22)
+          .padding({ left: 14, right: 14 })
           .onClick(() => this.onRightAction())
       }
     }

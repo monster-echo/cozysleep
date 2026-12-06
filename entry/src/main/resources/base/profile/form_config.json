@@ -41,6 +41,27 @@
       "supportDimensions": [
         "1*2"
       ]
+    },
+    {
+      "name": "cozy_sleep_2x4",
+      "displayName": "$string:widget_2x4_name",
+      "description": "$string:widget_2x4_desc",
+      "src": "./ets/widget/pages/SleepCard2x4.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "dark",
+      "isDynamic": true,
+      "isDefault": false,
+      "updateEnabled": true,
+      "updateDuration": 0,
+      "scheduledUpdateTime": "21:05",
+      "defaultDimension": "2*4",
+      "supportDimensions": [
+        "2*4"
+      ]
     }
   ]
 }

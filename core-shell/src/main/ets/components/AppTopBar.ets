@@ -28,11 +28,11 @@ export struct AppTopBar {
             .height(16)
             .fillColor(this.onDark ? Color.White : $r('app.color.ink_primary'))
         }
-        .width(40)
-        .height(40)
+        .width(44)
+        .height(44)
         .accessibilityText('返回')
         .backgroundColor(this.transparent ? Color.Transparent : $r('app.color.bg_card'))
-        .borderRadius(20)
+        .borderRadius(22)
         .onClick(() => this.onBack())
       }
 
@@ -61,20 +61,20 @@ export struct AppTopBar {
             .height(20)
             .fillColor(this.onDark ? Color.White : $r('app.color.ink_primary'))
         }
-        .width(40)
-        .height(40)
+        .width(44)
+        .height(44)
         .accessibilityText(this.rightA11y)
         .backgroundColor(this.transparent ? Color.Transparent : $r('app.color.bg_card'))
-        .borderRadius(20)
+        .borderRadius(22)
         .onClick(() => this.onRightAction())
       } else if (this.rightLabel) {
         Button(this.rightLabel)
-          .height(36)
+          .height(44)
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.onDark ? Color.White : $r('app.color.accent_text'))
+          .fontColor(this.onDark ? $r('app.color.on_accent') : $r('app.color.accent_text'))
           .backgroundColor(this.transparent ? Color.Transparent : $r('app.color.accent_soft'))
-          .borderRadius(18)
+          .borderRadius(22)
           .onClick(() => this.onRightAction())
       }
     }
